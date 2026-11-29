@@ -6,6 +6,19 @@
     box-sizing: border-box;
 }
 
+::selection {
+    background-color: var(--selection-bg, #FFFFE3);
+    color: var(--selection-text, #10100E);
+    -webkit-text-fill-color: var(--selection-text, #10100E) !important;
+    text-shadow: none;
+}
+
+::-moz-selection {
+    background-color: var(--selection-bg, #FFFFE3);
+    color: var(--selection-text, #10100E);
+    text-shadow: none;
+}
+
 html {
     -webkit-text-size-adjust: 100%;
     scroll-behavior: smooth;

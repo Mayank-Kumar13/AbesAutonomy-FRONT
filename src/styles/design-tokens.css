@@ -118,6 +118,10 @@
   --shadow-lg: 0 24px 64px -12px rgba(0, 0, 0, 0.85);
   --shadow-island: 0 0 0 1px rgba(0, 0, 0, 0.8), 0 24px 60px -10px rgba(0, 0, 0, 0.88);
 
+  /* ─── TEXT SELECTION HIGHLIGHT ─── */
+  --selection-bg: #FFFFE3;
+  --selection-text: #10100E;
+
   /* ─── TRANSITIONS & EASINGS ─── */
   --ease-apple: cubic-bezier(0.16, 1, 0.3, 1);
   --ease-apple-spring: cubic-bezier(0.175, 0.885, 0.32, 1.2);
