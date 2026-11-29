@@ -22,33 +22,32 @@ export function AuthProvider({ children }) {
   const heartbeatRef = useRef(null);
   const sessionStartTimeRef = useRef(Date.now());
 
-  const loadProfile = useCallback(async () => {
-    const token = localStorage.getItem("token");
-    
-    // We shouldn't exit early if there is no token, because the backend might be using HttpOnly cookies for Google OAuth.
-    try {
-      const [profileRes, settingsRes] = await Promise.all([
-        token ? authApi.getProfile().catch(() => null) : Promise.resolve(null),
-        authApi.getSettings().catch(() => ({ data: { websiteStatus: 'LIVE' } }))
-      ]);
+  const lastProfileRefreshRef = useRef(0);
 
-      if (profileRes && profileRes.data) {
-        setUser(profileRes.data);
-        localStorage.setItem("abes_user", JSON.stringify(profileRes.data));
-      } else {
-        const saved = localStorage.getItem("abes_user");
-        if (saved) {
-          try {
-            setUser(JSON.parse(saved));
-          } catch {
-            setUser(null);
-          }
-        } else {
-          if (token) localStorage.removeItem("token");
-          setToken(null);
-          setUser(null);
-        }
-      }
+  const applyUserUpdate = useCallback((nextUser) => {
+    if (!nextUser) return null;
+    setUser(nextUser);
+    try {
+      localStorage.setItem("abes_user", JSON.stringify(nextUser));
+    } catch {
+      // ignore storage quota errors
+    }
+    return nextUser;
+  }, []);
+
+  const loadProfile = useCallback(async () => {
+    const storedToken = localStorage.getItem("token");
+    lastProfileRefreshRef.current = Date.now();
+
+    // Always try /auth/profile (supports both Bearer token and HttpOnly OAuth cookies)
+    try {
+      const [profileResult, settingsRes] = await Promise.all([
+        authApi
+          .getProfile()
+          .then((res) => ({ ok: true, data: res?.data || null }))
+          .catch((err) => ({ ok: false, status: err?.status || 0 })),
+        authApi.getSettings().catch(() => ({ data: { websiteStatus: 'LIVE' } })),
+      ]);
 
       if (settingsRes && settingsRes.data) {
         setWebsiteStatus(settingsRes.data.websiteStatus);
@@ -56,26 +55,72 @@ export function AuthProvider({ children }) {
           setAdsSettings(mergeAdsSettings(settingsRes.data.ads));
         }
       }
-    } catch (err) {
+
+      if (profileResult.ok && profileResult.data) {
+        return applyUserUpdate(profileResult.data);
+      }
+
+      // Only clear stored session when server explicitly rejected credentials (401)
+      if (profileResult.status === 401) {
+        if (storedToken) localStorage.removeItem("token");
+        localStorage.removeItem("abes_user");
+        setToken(null);
+        setUser(null);
+        return null;
+      }
+
+      // Transient network/server failure: keep cached user if available
       const saved = localStorage.getItem("abes_user");
       if (saved) {
         try {
-          setUser(JSON.parse(saved));
+          const parsed = JSON.parse(saved);
+          setUser(parsed);
+          return parsed;
         } catch {
           setUser(null);
         }
-      } else {
-        if (token) localStorage.removeItem("token");
-        setToken(null);
-        setUser(null);
       }
+      return null;
+    } catch {
+      const saved = localStorage.getItem("abes_user");
+      if (saved) {
+        try {
+          const parsed = JSON.parse(saved);
+          setUser(parsed);
+          return parsed;
+        } catch {
+          setUser(null);
+        }
+      }
+      return null;
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [applyUserUpdate]);
+
+  const refreshProfile = useCallback(async () => {
+    return await loadProfile();
+  }, [loadProfile]);
 
   useEffect(() => {
     loadProfile();
+  }, [loadProfile]);
+
+  // Keep subscription & user profile fresh when returning to the tab (e.g. after UPI/payment/admin change)
+  useEffect(() => {
+    const handleFocusSync = () => {
+      if (document.hidden) return;
+      const hasSession = Boolean(localStorage.getItem("token") || localStorage.getItem("abes_user"));
+      if (!hasSession) return;
+      if (Date.now() - lastProfileRefreshRef.current < 15000) return;
+      loadProfile();
+    };
+    window.addEventListener("focus", handleFocusSync);
+    document.addEventListener("visibilitychange", handleFocusSync);
+    return () => {
+      window.removeEventListener("focus", handleFocusSync);
+      document.removeEventListener("visibilitychange", handleFocusSync);
+    };
   }, [loadProfile]);
 
   // Handle single-device active session invalidation
@@ -164,10 +209,12 @@ export function AuthProvider({ children }) {
     return res.data;
   };
 
-  const setTokenAndLoad = async (token) => {
-    localStorage.setItem("token", token);
-    setToken(token);
-    await loadProfile();
+  const setTokenAndLoad = async (newToken) => {
+    if (newToken) {
+      localStorage.setItem("token", newToken);
+      setToken(newToken);
+    }
+    return await loadProfile();
   };
 
   const logout = () => {
@@ -179,7 +226,7 @@ export function AuthProvider({ children }) {
 
   const updateProfile = async (updates) => {
     const res = await authApi.updateProfile(updates);
-    setUser(res.data);
+    applyUserUpdate(res.data);
     return res.data;
   };
 
@@ -199,6 +246,8 @@ export function AuthProvider({ children }) {
     resendOtp,
     logout,
     setTokenAndLoad,
+    refreshProfile,
+    applyUserUpdate,
     updateProfile,
   };
 

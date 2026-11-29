@@ -52,16 +52,12 @@ export async function downloadNoteFile({ noteId, pdfUrl, title }, index = 0) {
   const token = localStorage.getItem("token");
   const headers = token ? { Authorization: `Bearer ${token}` } : {};
   const rawApiBase = import.meta.env.VITE_API_URL || "/api";
-  const apiBase = rawApiBase.replace(/\/+$/, "");
+  const apiBase = (
+    rawApiBase.includes("abes.work") ? "/api" : rawApiBase
+  ).replace(/\/+$/, "");
 
-  // Strategy 1: Try backend watermarked download endpoint
+  // Strategy 1: Try backend watermarked download endpoint (supports Bearer token AND HttpOnly cookie)
   if (noteId) {
-    if (!token) {
-      const err = new Error('PDF downloads are exclusive to Premium subscribers. Please log in with a Premium account to download.');
-      err.status = 403;
-      err.data = { code: 'PREMIUM_DOWNLOAD_REQUIRED' };
-      throw err;
-    }
     try {
       const downloadUrl = `${apiBase}/notes/${noteId}/download`;
       const response = await fetch(downloadUrl, { headers, credentials: "include" });

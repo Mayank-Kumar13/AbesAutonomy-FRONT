@@ -8,7 +8,17 @@
 //
 // Local:
 // http://localhost:5000/api
-const envApiBase = import.meta.env.VITE_API_URL; const API_BASE = (envApiBase && envApiBase.includes("abes.work")) ? "/api" : (envApiBase || "/api");
+const envApiBase = import.meta.env.VITE_API_URL;
+const API_BASE = (envApiBase && envApiBase.includes("abes.work")) ? "/api" : (envApiBase || "/api");
+
+const isBrowserLocalhost =
+  typeof window !== 'undefined' && /^(localhost|127\.0\.0\.1)$/i.test(window.location.hostname);
+
+// Large multipart uploads on deployed domains bypass Vercel's 4.5MB /api/* proxy limit & timeout
+const DIRECT_UPLOAD_BASE =
+  !isBrowserLocalhost && envApiBase && /^https?:\/\//i.test(envApiBase)
+    ? envApiBase.replace(/\/+$/, '')
+    : API_BASE;
 
 /**
  * Get auth token from localStorage.
@@ -356,25 +366,92 @@ export const subjectsApi = {
 // Upload API
 // ─────────────────────────────────────────────────────
 
-export const uploadApi = {
-  async uploadPdf(file, metadata = {}) {
-    const formData = new FormData();
+const buildUploadFormData = (file, metadata = {}) => {
+  const formData = new FormData();
+  formData.append('file', file);
+  for (const [key, value] of Object.entries(metadata)) {
+    formData.append(key, typeof value === 'object' ? JSON.stringify(value) : value);
+  }
+  return formData;
+};
 
-    formData.append('file', file);
+const postFormWithProgress = (url, formData, { onProgress, timeoutMs = 180000 } = {}) =>
+  new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', url, true);
+    xhr.withCredentials = true;
+    xhr.timeout = timeoutMs;
 
-    for (const [key, value] of Object.entries(metadata)) {
-      formData.append(
-        key,
-        typeof value === 'object'
-          ? JSON.stringify(value)
-          : value
-      );
+    const token = getToken();
+    if (token) {
+      xhr.setRequestHeader('Authorization', `Bearer ${token}`);
     }
 
-    return request('/upload/pdf', {
-      method: 'POST',
-      body: formData,
-    });
+    if (xhr.upload && typeof onProgress === 'function') {
+      xhr.upload.onprogress = (event) => {
+        if (event.lengthComputable && event.total > 0) {
+          onProgress({
+            loaded: event.loaded,
+            total: event.total,
+            percent: Math.min(100, Math.round((event.loaded / event.total) * 100)),
+          });
+        }
+      };
+    }
+
+    xhr.onload = () => {
+      let data = {};
+      try {
+        data = xhr.responseText ? JSON.parse(xhr.responseText) : {};
+      } catch {
+        data = { message: xhr.responseText };
+      }
+
+      if (xhr.status >= 200 && xhr.status < 300) {
+        resolve(data);
+        return;
+      }
+
+      const fallbackMsg =
+        xhr.status === 413
+          ? 'File is too large for upload proxy (413). Enable compression or reduce size below 25 MB.'
+          : xhr.status === 504
+          ? 'Upload timed out waiting for storage server (504). Please try again.'
+          : `Upload failed with status ${xhr.status}`;
+      const error = new Error(data?.message || fallbackMsg);
+      error.status = xhr.status;
+      error.data = data;
+      reject(error);
+    };
+
+    xhr.onerror = () => {
+      const error = new Error('Network error while uploading file to server.');
+      error.status = 0;
+      reject(error);
+    };
+
+    xhr.ontimeout = () => {
+      const error = new Error('Upload timed out after 3 minutes. Please check your connection or compress the PDF further.');
+      error.status = 408;
+      reject(error);
+    };
+
+    xhr.send(formData);
+  });
+
+export const uploadApi = {
+  async uploadPdf(file, metadata = {}, options = {}) {
+    const formData = buildUploadFormData(file, metadata);
+    const primaryUrl = `${DIRECT_UPLOAD_BASE}/upload/pdf`;
+    try {
+      return await postFormWithProgress(primaryUrl, formData, options);
+    } catch (err) {
+      // Fallback via same-origin proxy only when direct host fails at network level for <= 4 MB files
+      if (DIRECT_UPLOAD_BASE !== API_BASE && err.status === 0 && file.size <= 4 * 1024 * 1024) {
+        return await postFormWithProgress(`${API_BASE}/upload/pdf`, buildUploadFormData(file, metadata), options);
+      }
+      throw err;
+    }
   },
 
   async registerExisting(noteData) {

@@ -7,24 +7,26 @@ import './PaymentResult.css';
 
 export default function PaymentResult({ type = 'success' }) {
   const location = useLocation();
-  const { user } = useAuth();
+  const { refreshProfile } = useAuth();
 
   const stateData = location.state || {};
   const [subStatus, setSubStatus] = useState(null);
   const [loading, setLoading] = useState(type === 'pending');
 
   useEffect(() => {
-    // If user lands directly on this route or type is pending, check subscription status from backend
-    paymentApi
-      .getSubscriptionStatus()
-      .then((res) => {
-        if (res?.data) setSubStatus(res.data);
-      })
-      .catch((err) => {
+    // Sync AuthContext + check reconciled subscription status from backend
+    Promise.all([
+      paymentApi.getSubscriptionStatus().catch((err) => {
         console.warn('Could not fetch subscription status:', err.message);
+        return null;
+      }),
+      refreshProfile().catch(() => null),
+    ])
+      .then(([statusRes]) => {
+        if (statusRes?.data) setSubStatus(statusRes.data);
       })
       .finally(() => setLoading(false));
-  }, []);
+  }, [refreshProfile]);
 
   const planName =
     stateData.plan?.name ||
@@ -89,7 +91,7 @@ export default function PaymentResult({ type = 'success' }) {
     );
   }
 
-  if (type === 'pending' || loading) {
+  if (loading || (type === 'pending' && !subStatus?.isPremium)) {
     return (
       <div className="pay-res-page">
         <div className="pay-res-card pending">

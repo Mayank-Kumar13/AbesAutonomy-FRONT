@@ -22,7 +22,7 @@ import './PremiumPage.css';
 const PENDING_COUPON_KEY = 'abes_pending_coupon';
 
 export default function PremiumPage() {
-  const { user, setTokenAndLoad } = useAuth();
+  const { user, applyUserUpdate, refreshProfile } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -110,8 +110,8 @@ export default function PremiumPage() {
 
       // 2. If 100% discounted coupon activated immediately, skip Razorpay
       if (orderDetails.isFreeActivation) {
-        const currentToken = localStorage.getItem('token');
-        if (currentToken) await setTokenAndLoad(currentToken);
+        if (orderDetails.user) applyUserUpdate(orderDetails.user);
+        await refreshProfile().catch(() => {});
         sessionStorage.removeItem(PENDING_COUPON_KEY);
 
         navigate('/payment/success', {
@@ -131,8 +131,8 @@ export default function PremiumPage() {
       const verifyRes = await paymentApi.verifyPayment(paymentResponse);
 
       if (verifyRes.success) {
-        const currentToken = localStorage.getItem('token');
-        if (currentToken) await setTokenAndLoad(currentToken);
+        if (verifyRes.data?.user) applyUserUpdate(verifyRes.data.user);
+        await refreshProfile().catch(() => {});
         sessionStorage.removeItem(PENDING_COUPON_KEY);
 
         navigate('/payment/success', {

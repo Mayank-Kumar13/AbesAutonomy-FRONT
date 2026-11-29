@@ -15,7 +15,7 @@ async function request(path, options = {}, retries = 3, backoff = 1000) {
     },
   });
 
-  const data = await res.json();
+  const data = await res.json().catch(() => ({}));
 
   if (!res.ok) {
     if (res.status === 429 && retries > 0) {
@@ -23,7 +23,10 @@ async function request(path, options = {}, retries = 3, backoff = 1000) {
       await new Promise(resolve => setTimeout(resolve, backoff));
       return request(path, options, retries - 1, backoff * 2);
     }
-    throw new Error(data.message || "Something went wrong");
+    const err = new Error(data.message || "Something went wrong");
+    err.status = res.status;
+    err.data = data;
+    throw err;
   }
 
   return data;

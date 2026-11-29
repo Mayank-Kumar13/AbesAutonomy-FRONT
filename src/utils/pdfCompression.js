@@ -5,6 +5,14 @@ import pdfWorker from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 // Use the bundled worker instead of a CDN
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorker;
 
+const yieldToMainThread = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+const isPdfFile = (file) =>
+  file?.type === 'application/pdf' || /\.pdf$/i.test(file?.name || '');
+
+const isImageFile = (file) =>
+  Boolean(file?.type?.startsWith('image/') || /\.(png|jpe?g|webp|gif)$/i.test(file?.name || ''));
+
 const fileToImage = (file) => {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -20,26 +28,30 @@ const fileToImage = (file) => {
 };
 
 const findOptimalQuality = (canvas, targetSizeKb) => {
-  if (!targetSizeKb) return canvas.toDataURL('image/jpeg', 0.6); // default
+  if (!targetSizeKb) return canvas.toDataURL('image/jpeg', 0.65);
 
-  let minQ = 0.05;
-  let maxQ = 1.0;
-  let bestDiff = Infinity;
-  let bestData = null;
+  const initialData = canvas.toDataURL('image/jpeg', 0.68);
+  const initialKb = (initialData.length * 0.75) / 1024;
+  if (initialKb * 1.05 <= targetSizeKb) {
+    return initialData;
+  }
 
-  for (let i = 0; i < 7; i++) {
+  let minQ = 0.08;
+  let maxQ = 0.68;
+  let bestDiff = Math.abs(initialKb - targetSizeKb);
+  let bestData = initialData;
+
+  for (let i = 0; i < 4; i++) {
     const q = (minQ + maxQ) / 2;
     const data = canvas.toDataURL('image/jpeg', q);
-    // Rough estimation of JPEG size from Base64
     const sizeKb = (data.length * 0.75) / 1024;
-    
+
     const diff = Math.abs(sizeKb - targetSizeKb);
     if (diff < bestDiff) {
       bestDiff = diff;
       bestData = data;
     }
 
-    // Add a tiny bit of overhead for PDF structure
     if (sizeKb * 1.05 > targetSizeKb) {
       maxQ = q;
     } else {
@@ -49,7 +61,19 @@ const findOptimalQuality = (canvas, targetSizeKb) => {
   return bestData;
 };
 
-const compressImage = async (file, targetSizeKb, originalName) => {
+const loadPdfDocumentWithFallback = async (file) => {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  try {
+    return await pdfjsLib.getDocument({ data: bytes }).promise;
+  } catch (workerErr) {
+    console.warn('PDF worker compression init failed, retrying without worker:', workerErr?.message);
+    const fallbackBytes = new Uint8Array(await file.arrayBuffer());
+    return await pdfjsLib.getDocument({ data: fallbackBytes, disableWorker: true }).promise;
+  }
+};
+
+const compressImage = async (file, targetSizeKb, originalName, onProgress) => {
+  onProgress?.({ stage: 'compressing', detail: `Compressing image ${originalName}...` });
   const img = await fileToImage(file);
   const canvas = document.createElement('canvas');
   const ctx = canvas.getContext('2d');
@@ -58,75 +82,87 @@ const compressImage = async (file, targetSizeKb, originalName) => {
   canvas.height = img.height;
   ctx.drawImage(img, 0, 0, img.width, img.height);
 
-  // If a target size is given, it's for the whole file
   const imgData = findOptimalQuality(canvas, targetSizeKb);
-  
-  // Convert Data URL to Blob
+  canvas.width = 0;
+  canvas.height = 0;
+
   const res = await fetch(imgData);
   const blob = await res.blob();
-  
+
   return new File([blob], originalName, { type: 'image/jpeg' });
 };
 
-const compressExistingPdf = async (file, targetSizeKb, originalName) => {
-  const arrayBuffer = await file.arrayBuffer();
-  const pdfDocument = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
-  
+const compressExistingPdf = async (file, targetSizeKb, originalName, onProgress) => {
+  onProgress?.({ stage: 'compressing', detail: `Loading ${originalName} for compression...` });
+  const pdfDocument = await loadPdfDocumentWithFallback(file);
+
   let pdf = null;
-  // Distribute the target size evenly across all pages, minus ~5% for PDF metadata overhead
-  const targetPageSizeKb = targetSizeKb ? (targetSizeKb * 0.95) / pdfDocument.numPages : null;
+  const numPages = pdfDocument.numPages || 1;
+  // Distribute target size across all pages, leaving ~8% headroom for PDF container overhead
+  const targetPageSizeKb = targetSizeKb ? (targetSizeKb * 0.92) / numPages : null;
 
-  for (let pageNum = 1; pageNum <= pdfDocument.numPages; pageNum++) {
-    const page = await pdfDocument.getPage(pageNum);
-    
-    // Maintain a good scale for reading while letting JPEG handle the file size
-    const viewport = page.getViewport({ scale: 1.5 }); 
-    
-    const canvas = document.createElement('canvas');
-    const ctx = canvas.getContext('2d');
-    canvas.width = viewport.width;
-    canvas.height = viewport.height;
-
-    const renderContext = {
-      canvasContext: ctx,
-      viewport: viewport,
-    };
-
-    await page.render(renderContext).promise;
-    
-    const imgData = findOptimalQuality(canvas, targetPageSizeKb);
-    const orientation = viewport.width > viewport.height ? 'l' : 'p';
-
-    if (!pdf) {
-      pdf = new jsPDF({
-        orientation,
-        unit: 'px',
-        format: [viewport.width, viewport.height]
+  try {
+    for (let pageNum = 1; pageNum <= numPages; pageNum++) {
+      onProgress?.({
+        stage: 'compressing',
+        pageNum,
+        numPages,
+        detail: `Compressing ${originalName} (page ${pageNum} of ${numPages})...`,
       });
-      pdf.addImage(imgData, 'JPEG', 0, 0, viewport.width, viewport.height);
-    } else {
-      pdf.addPage([viewport.width, viewport.height], orientation);
-      pdf.addImage(imgData, 'JPEG', 0, 0, viewport.width, viewport.height);
-    }
-  }
 
-  const pdfBlob = pdf.output('blob');
-  return new File([pdfBlob], originalName, { type: 'application/pdf' });
+      const page = await pdfDocument.getPage(pageNum);
+      const viewport = page.getViewport({ scale: 1.35 });
+
+      const canvas = document.createElement('canvas');
+      const ctx = canvas.getContext('2d');
+      canvas.width = viewport.width;
+      canvas.height = viewport.height;
+
+      await page.render({ canvasContext: ctx, viewport }).promise;
+      const imgData = findOptimalQuality(canvas, targetPageSizeKb);
+
+      // Free canvas memory immediately to avoid browser tab OOM on long notes
+      canvas.width = 0;
+      canvas.height = 0;
+      page.cleanup?.();
+
+      const orientation = viewport.width > viewport.height ? 'l' : 'p';
+      if (!pdf) {
+        pdf = new jsPDF({
+          orientation,
+          unit: 'px',
+          format: [viewport.width, viewport.height],
+        });
+        pdf.addImage(imgData, 'JPEG', 0, 0, viewport.width, viewport.height);
+      } else {
+        pdf.addPage([viewport.width, viewport.height], orientation);
+        pdf.addImage(imgData, 'JPEG', 0, 0, viewport.width, viewport.height);
+      }
+
+      // Yield to browser UI thread so spinner & progress text update smoothly
+      await yieldToMainThread();
+    }
+
+    const pdfBlob = pdf.output('blob');
+    // Keep original file if flattening actually increased size while original already fits under 24 MB
+    if (pdfBlob.size > file.size && file.size <= 24 * 1024 * 1024) {
+      return file;
+    }
+
+    return new File([pdfBlob], originalName, { type: 'application/pdf' });
+  } finally {
+    await pdfDocument.destroy?.().catch?.(() => {});
+  }
 };
 
-export const compressAndConvertToPdf = async (file, targetSizeKb = null) => {
-  const isImage = file.type.startsWith('image/');
-  const isPdf = file.type === 'application/pdf';
-
-  if (!isImage && !isPdf) {
-    // For Word, Excel, etc., we cannot compress them in the browser.
-    // Just return the original file to be uploaded as-is.
-    return file;
+export const compressAndConvertToPdf = async (file, targetSizeKb = null, onProgress = null) => {
+  if (isImageFile(file)) {
+    return await compressImage(file, targetSizeKb, file.name, onProgress);
   }
 
-  if (isImage) {
-    return await compressImage(file, targetSizeKb, file.name);
-  } else {
-    return await compressExistingPdf(file, targetSizeKb, file.name);
+  if (isPdfFile(file)) {
+    return await compressExistingPdf(file, targetSizeKb, file.name, onProgress);
   }
+
+  return file;
 };

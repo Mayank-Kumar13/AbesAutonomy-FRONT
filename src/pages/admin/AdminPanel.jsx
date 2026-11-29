@@ -17,9 +17,16 @@ const BRANCHES_Y2 = ['cse', 'ds', 'aiml', 'ece', 'elce', 'common'];
 const BRANCHES = Array.from(new Set(['cse', 'it', 'me', 'aids', 'ds', 'aiml', 'ece', 'elce', 'electrical', 'electronics', 'common']));
 const RESOURCE_TYPES = ['theory', 'assignment', 'question_bank', 'pyq', 'handwritten', 'syllabus'];
 
+const isCompressibleFile = (file) =>
+  Boolean(
+    file?.type?.startsWith('image/') ||
+      file?.type === 'application/pdf' ||
+      /\.(pdf|png|jpe?g|webp)$/i.test(file?.name || '')
+  );
+
 let fileEntryIdCounter = 0;
 const makeFileEntry = (file, defaultSyncToSupabase = true) => {
-  const isCompressible = file.type.startsWith('image/') || file.type === 'application/pdf';
+  const isCompressible = isCompressibleFile(file);
   const isLarge = file.size > 10 * 1024 * 1024; // > 10 MB
   
   return {
@@ -34,7 +41,7 @@ const makeFileEntry = (file, defaultSyncToSupabase = true) => {
     resourceType: 'theory',
     description: '',
     compress: (isLarge && isCompressible) ? true : false,
-    targetSizeKb: (isLarge && isCompressible) ? 9500 : 500,
+    targetSizeKb: (isLarge && isCompressible) ? 7500 : 500,
     autoCompressed: (isLarge && isCompressible),
     syncToSupabase: defaultSyncToSupabase,
   };
@@ -149,6 +156,7 @@ export default function AdminPanel() {
   const [syncToSupabase, setSyncToSupabase] = useState(true);
   const [uploading, setUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(null); // { done, total }
+  const [uploadStage, setUploadStage] = useState('');
   const [uploadMsg, setUploadMsg] = useState(null); // { type: 'success' | 'error', text }
   const [deletingId, setDeletingId] = useState(null);
   const notesLoadedRef = useRef(false);
@@ -379,7 +387,7 @@ export default function AdminPanel() {
     const invalidFiles = [];
 
     selected.forEach(file => {
-      const isCompressible = file.type.startsWith('image/') || file.type === 'application/pdf';
+      const isCompressible = isCompressibleFile(file);
       if (file.size > 25 * 1024 * 1024 && !isCompressible) {
         invalidFiles.push(file);
       } else {
@@ -414,6 +422,7 @@ export default function AdminPanel() {
   const resetUploadForm = () => {
     setFileEntries([]);
     setUploadProgress(null);
+    setUploadStage('');
   };
 
   const handleUploadSubmit = async (e) => {
@@ -433,6 +442,7 @@ export default function AdminPanel() {
 
     setUploading(true);
     setUploadProgress({ done: 0, total: fileEntries.length });
+    setUploadStage('Preparing upload...');
 
     const failed = [];
     let succeeded = 0;
@@ -462,15 +472,37 @@ export default function AdminPanel() {
         let fileToUpload = entry.file;
         if (entry.compress) {
           try {
+            setUploadStage(`Initializing compression for ${entry.file.name}...`);
             const { compressAndConvertToPdf } = await import('../../utils/pdfCompression');
-            fileToUpload = await compressAndConvertToPdf(entry.file, entry.targetSizeKb || null);
+            fileToUpload = await compressAndConvertToPdf(
+              entry.file,
+              entry.targetSizeKb || null,
+              (progress) => {
+                if (progress?.detail) setUploadStage(progress.detail);
+              }
+            );
           } catch (compErr) {
             console.error("Compression failed for", entry.file.name, compErr);
             throw new Error('Compression failed: ' + compErr.message);
           }
         }
 
-        await uploadApi.uploadPdf(fileToUpload, metadata);
+        if (fileToUpload.size > 25 * 1024 * 1024) {
+          throw new Error(
+            `File size (${Math.round(fileToUpload.size / (1024 * 1024))} MB) exceeds the 25 MB upload limit.`
+          );
+        }
+
+        setUploadStage(`Uploading ${entry.file.name} (0%)...`);
+        await uploadApi.uploadPdf(fileToUpload, metadata, {
+          onProgress: ({ percent }) => {
+            if (percent >= 100) {
+              setUploadStage(`Uploaded 100% — saving ${entry.file.name} to ImageKit & Supabase...`);
+            } else {
+              setUploadStage(`Uploading ${entry.file.name} (${percent}%)...`);
+            }
+          },
+        });
         succeeded += 1;
       } catch (err) {
         failed.push({ name: entry.file.name, error: err.message || 'Upload failed.' });
@@ -479,6 +511,7 @@ export default function AdminPanel() {
     }
 
     setUploading(false);
+    setUploadStage('');
 
     if (failed.length === 0) {
       setUploadMsg({ type: 'success', text: `${succeeded} file${succeeded === 1 ? '' : 's'} uploaded successfully.` });
@@ -1506,7 +1539,7 @@ export default function AdminPanel() {
                         </span>
                       </label>
 
-                      {(entry.file.type.startsWith('image/') || entry.file.type === 'application/pdf') && (
+                      {isCompressibleFile(entry.file) && (
                         <>
                           <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer' }}>
                             <input
@@ -1570,6 +1603,7 @@ export default function AdminPanel() {
             {uploading && uploadProgress && (
               <p className="upload-msg">
                 Uploading {uploadProgress.done} of {uploadProgress.total}...
+                {uploadStage ? ` (${uploadStage})` : ''}
               </p>
             )}
 

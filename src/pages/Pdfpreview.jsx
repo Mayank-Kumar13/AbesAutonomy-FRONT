@@ -24,7 +24,7 @@ import {
 export default function PdfPreview() {
   const navigate = useNavigate();
   const location = useLocation();
-  const { user, token } = useAuth();
+  const { user, token, refreshProfile } = useAuth();
 
   const queryParams = new URLSearchParams(location.search);
   const searchNoteId = queryParams.get('noteId') || '';
@@ -45,6 +45,8 @@ export default function PdfPreview() {
   const [accessDenied, setAccessDenied] = useState(false);
   const [showPremiumModal, setShowPremiumModal] = useState(false);
   const [accessDeniedMessage, setAccessDeniedMessage] = useState("");
+  const [modalMessage, setModalMessage] = useState("");
+  const [refreshingAccess, setRefreshingAccess] = useState(false);
   const [freePdfResetAt, setFreePdfResetAt] = useState(null);
   const [countdown, setCountdown] = useState({ hours: 0, minutes: 0, seconds: 0, totalSecs: 0 });
 
@@ -64,32 +66,65 @@ export default function PdfPreview() {
     return () => clearInterval(timer);
   }, [freePdfResetAt]);
 
+  const verifyDocumentAccess = useCallback(async () => {
+    if (!noteId) return false;
+    try {
+      const res = await notesApi.checkAccess(noteId);
+      if (res?.data && !res.data.allowed) {
+        setAccessDenied(true);
+        setAccessDeniedMessage(
+          res.data.message || 'You have used all 3 free document accesses. Upgrade to Premium for unlimited access.'
+        );
+        setModalMessage('');
+        if (res.data.freePdfResetAt) {
+          setFreePdfResetAt(res.data.freePdfResetAt);
+        }
+        setShowPremiumModal(true);
+        return false;
+      }
+      setAccessDenied(false);
+      setAccessDeniedMessage('');
+      setFreePdfResetAt(null);
+      if (res?.data?.isPremium && !user?.isPremium) {
+        refreshProfile().catch(() => {});
+      }
+      return true;
+    } catch (err) {
+      if (err.status === 403 || err.data?.code === 'PREMIUM_REQUIRED') {
+        setAccessDenied(true);
+        setAccessDeniedMessage(err.message || 'Active Premium subscription required to view this document.');
+        setModalMessage('');
+        if (err.data?.freePdfResetAt) {
+          setFreePdfResetAt(err.data.freePdfResetAt);
+        }
+        setShowPremiumModal(true);
+        return false;
+      }
+      return true;
+    }
+  }, [noteId, user?.isPremium, refreshProfile]);
+
   // Pre-flight check for access rights on the document
   useEffect(() => {
-    if (noteId) {
-      notesApi.checkAccess(noteId)
-        .then((res) => {
-          if (res?.data && !res.data.allowed) {
-            setAccessDenied(true);
-            setAccessDeniedMessage(res.data.message || 'You have used all 3 free document accesses. Upgrade to Premium for unlimited access.');
-            if (res.data.freePdfResetAt) {
-              setFreePdfResetAt(res.data.freePdfResetAt);
-            }
-            setShowPremiumModal(true);
-          }
-        })
-        .catch((err) => {
-          if (err.status === 403 || err.data?.code === 'PREMIUM_REQUIRED') {
-            setAccessDenied(true);
-            setAccessDeniedMessage(err.message || 'Active Premium subscription required to view this document.');
-            if (err.data?.freePdfResetAt) {
-              setFreePdfResetAt(err.data.freePdfResetAt);
-            }
-            setShowPremiumModal(true);
-          }
-        });
+    verifyDocumentAccess();
+  }, [noteId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Automatically unlock immediately if Premium activation completes via modal or background sync
+  useEffect(() => {
+    if (accessDenied && (user?.isPremium === true || user?.isSuperAdmin === true)) {
+      verifyDocumentAccess();
     }
-  }, [noteId]);
+  }, [accessDenied, user?.isPremium, user?.isSuperAdmin, verifyDocumentAccess]);
+
+  const handleRefreshAccess = async () => {
+    setRefreshingAccess(true);
+    try {
+      await refreshProfile().catch(() => null);
+      await verifyDocumentAccess();
+    } finally {
+      setRefreshingAccess(false);
+    }
+  };
 
   // References to track genuine engagement & active read seconds
   const lastInteractionRef = useRef(Date.now());
@@ -266,17 +301,32 @@ export default function PdfPreview() {
     }
 
     // STRICT POLICY: PDF Downloads are strictly reserved for Premium members (and Main Super Admin)
-    const isSuperAdmin = user?.email?.toLowerCase().trim() === 'abesautonomy30@gmail.com' || user?.isSuperAdmin === true;
-    const isPremiumUser = user?.isPremium === true;
-
-    if (!isSuperAdmin && !isPremiumUser) {
-      setAccessDeniedMessage('PDF downloads are exclusive to Premium subscribers. Upgrade to ABES Autonomy Premium to download and save documents offline.');
-      setShowPremiumModal(true);
-      return;
-    }
-    
     setIsDownloading(true);
     try {
+      let currentUser = user;
+      let isSuperAdmin =
+        currentUser?.email?.toLowerCase().trim() === 'abesautonomy30@gmail.com' ||
+        currentUser?.isSuperAdmin === true;
+      let isPremiumUser = currentUser?.isPremium === true;
+
+      // Sync latest profile from backend if cached React state says non-premium
+      if (!isSuperAdmin && !isPremiumUser) {
+        const freshUser = await refreshProfile().catch(() => null);
+        if (freshUser) {
+          currentUser = freshUser;
+          isSuperAdmin =
+            freshUser.email?.toLowerCase().trim() === 'abesautonomy30@gmail.com' ||
+            freshUser.isSuperAdmin === true;
+          isPremiumUser = freshUser.isPremium === true;
+        }
+      }
+
+      if (!isSuperAdmin && !isPremiumUser && !noteId) {
+        setModalMessage('PDF downloads are exclusive to Premium subscribers. Upgrade to ABES Autonomy Premium to download and save documents offline.');
+        setShowPremiumModal(true);
+        return;
+      }
+
       await downloadNoteFile({
         noteId,
         pdfUrl: pdfUrl || viewerFileUrl,
@@ -285,7 +335,7 @@ export default function PdfPreview() {
     } catch (error) {
       console.error("PDF download error:", error);
       if (error.status === 403 || error.data?.code === 'PREMIUM_DOWNLOAD_REQUIRED' || error.data?.code === 'PREMIUM_REQUIRED' || error.message?.includes('Premium') || error.message?.includes('free')) {
-        setAccessDeniedMessage(error.message || 'PDF downloads are exclusive to Premium subscribers. Upgrade to Premium for unlimited downloads.');
+        setModalMessage(error.message || 'PDF downloads are exclusive to Premium subscribers. Upgrade to Premium for unlimited downloads.');
         setShowPremiumModal(true);
       } else {
         alert("Failed to download PDF.");
@@ -412,7 +462,18 @@ export default function PdfPreview() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setShowPremiumModal(true)}
+                  onClick={handleRefreshAccess}
+                  disabled={refreshingAccess}
+                  className="glass-btn-secondary"
+                >
+                  {refreshingAccess ? 'Checking...' : 'Already Paid? Refresh Access'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setModalMessage(accessDeniedMessage || 'Upgrade to ABES Autonomy Premium for unlimited access.');
+                    setShowPremiumModal(true);
+                  }}
                   className="glass-btn-gold"
                 >
                   <Sparkles size={15} />
@@ -461,14 +522,17 @@ export default function PdfPreview() {
       {/* Premium Upgrade Modal */}
       <PremiumUpgradeModal
         isOpen={showPremiumModal}
-        message={accessDeniedMessage}
+        message={modalMessage || accessDeniedMessage}
         freePdfResetAt={freePdfResetAt}
         onClose={() => {
           setShowPremiumModal(false);
+          setModalMessage('');
         }}
-        onSuccess={() => {
+        onSuccess={async () => {
           setShowPremiumModal(false);
-          window.location.reload();
+          setModalMessage('');
+          await refreshProfile().catch(() => null);
+          await verifyDocumentAccess();
         }}
       />
 

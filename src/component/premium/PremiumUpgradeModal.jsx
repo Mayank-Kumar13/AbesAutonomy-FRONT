@@ -14,7 +14,7 @@ export default function PremiumUpgradeModal({
   onSuccess,
   freePdfResetAt: propResetAt,
 }) {
-  const { user, setTokenAndLoad } = useAuth();
+  const { user, applyUserUpdate, refreshProfile } = useAuth();
   const navigate = useNavigate();
   const [loadingPlan, setLoadingPlan] = useState(null);
   const [error, setError] = useState('');
@@ -99,8 +99,8 @@ export default function PremiumUpgradeModal({
       const orderDetails = orderRes.data;
 
       if (orderDetails.isFreeActivation) {
-        const currentToken = localStorage.getItem('token');
-        if (currentToken) await setTokenAndLoad(currentToken);
+        if (orderDetails.user) applyUserUpdate(orderDetails.user);
+        await refreshProfile().catch(() => {});
 
         if (onSuccess) onSuccess(orderDetails);
         if (onClose) onClose();
@@ -121,8 +121,8 @@ export default function PremiumUpgradeModal({
       const verifyRes = await paymentApi.verifyPayment(paymentResponse);
 
       if (verifyRes.success) {
-        const currentToken = localStorage.getItem('token');
-        if (currentToken) await setTokenAndLoad(currentToken);
+        if (verifyRes.data?.user) applyUserUpdate(verifyRes.data.user);
+        await refreshProfile().catch(() => {});
 
         if (onSuccess) onSuccess(verifyRes.data);
         if (onClose) onClose();
