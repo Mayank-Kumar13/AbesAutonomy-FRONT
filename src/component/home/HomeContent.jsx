@@ -19,6 +19,7 @@ export default function HomeContent() {
     if (!notes) return;
     notes.inert = false;
     notes.style.opacity = 1;
+    if (stageRef.current) stageRef.current.dataset.snapScroll = '1';
     // An accessibility skip must move focus immediately, without the scroll
     // timeline making its destination inert again halfway through an animation.
     window.scrollTo({ top: notes.getBoundingClientRect().top + window.scrollY, behavior: 'instant' });
@@ -40,6 +41,7 @@ export default function HomeContent() {
     let hasRenderedScene = false;
     let frame = 0;
     let progress = 0;
+    let targetProgress = 0;
     let pointer = { x: 0, y: 0 };
     let currentPointer = { x: 0, y: 0 };
     let start = 0;
@@ -49,10 +51,16 @@ export default function HomeContent() {
     const render = (time = performance.now()) => {
       frame = 0;
       if (disposed || document.hidden) return;
-      progress = Math.max(0, Math.min(1, (window.scrollY - start) / distance));
-      const state = getJourneyState(progress, motion.matches);
+      targetProgress = Math.max(0, Math.min(1, (window.scrollY - start) / distance));
       const delta = previousTime ? Math.min(time - previousTime, 64) : 16;
       previousTime = time;
+      const shouldSnap = motion.matches || stage.dataset.snapScroll === '1';
+      if (stage.dataset.snapScroll === '1') delete stage.dataset.snapScroll;
+      const scrollDamping = shouldSnap ? 1 : 1 - Math.exp(-delta / 70);
+      progress = Math.abs(targetProgress - progress) < 0.0004 || shouldSnap
+        ? targetProgress
+        : progress + (targetProgress - progress) * scrollDamping;
+      const state = getJourneyState(progress, motion.matches);
       const damping = motion.matches ? 1 : 1 - Math.exp(-delta / 110);
       currentPointer.x += (pointer.x - currentPointer.x) * damping;
       currentPointer.y += (pointer.y - currentPointer.y) * damping;
@@ -73,9 +81,12 @@ export default function HomeContent() {
           setSceneReady(true);
         }
       }
-      // Finish easing after the last pointer event; stop once settled.
-      if (!motion.matches && state.fade < 1 &&
-          (Math.abs(pointer.x - currentPointer.x) > 0.001 || Math.abs(pointer.y - currentPointer.y) > 0.001)) {
+      // Finish easing after the last scroll or pointer event; stop once settled.
+      const pointerSettled =
+        Math.abs(pointer.x - currentPointer.x) <= 0.001 &&
+        Math.abs(pointer.y - currentPointer.y) <= 0.001;
+      const scrollSettled = Math.abs(targetProgress - progress) <= 0.0004;
+      if (!motion.matches && state.fade < 1 && (!pointerSettled || !scrollSettled)) {
         frame = window.requestAnimationFrame(render);
       } else {
         previousTime = 0;
