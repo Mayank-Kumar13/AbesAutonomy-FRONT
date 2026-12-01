@@ -18,16 +18,18 @@ export const CardContainer = ({
   children,
   className,
   containerClassName,
+  disableTilt = false,
 }: {
   children?: React.ReactNode;
   className?: string;
   containerClassName?: string;
+  disableTilt?: boolean;
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const [isMouseEntered, setIsMouseEntered] = useState(false);
 
   const handleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (!containerRef.current) return;
+    if (disableTilt || !containerRef.current) return;
     const { left, top, width, height } =
       containerRef.current.getBoundingClientRect();
     const x = (e.clientX - left - width / 2) / 25;
@@ -36,6 +38,10 @@ export const CardContainer = ({
   };
 
   const handleMouseEnter = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (disableTilt) {
+      setIsMouseEntered(false);
+      return;
+    }
     setIsMouseEntered(true);
     if (!containerRef.current) return;
   };
@@ -45,6 +51,15 @@ export const CardContainer = ({
     setIsMouseEntered(false);
     containerRef.current.style.transform = `rotateY(0deg) rotateX(0deg)`;
   };
+
+  useEffect(() => {
+    if (disableTilt) {
+      setIsMouseEntered(false);
+      if (containerRef.current) {
+        containerRef.current.style.transform = `rotateY(0deg) rotateX(0deg)`;
+      }
+    }
+  }, [disableTilt]);
   return (
     <MouseEnterContext.Provider value={[isMouseEntered, setIsMouseEntered]}>
       <div

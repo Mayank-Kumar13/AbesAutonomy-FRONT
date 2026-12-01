@@ -14,18 +14,44 @@ const coverColours = [
   { "--cloth": "#3e4989", "--foil": "#d6d9ff" },
 ];
 
-export default function ResourceCover({ colourIndex = 0, title, detail, icon, to, state, action, heading = "h2" }) {
+export default function ResourceCover({
+  colourIndex = 0,
+  title,
+  detail,
+  icon,
+  to,
+  state,
+  action,
+  topControl = null,
+  disableNavigation = false,
+  disableTilt = false,
+  heading = "h2",
+}) {
+  const coverStyle = coverColours[colourIndex % coverColours.length];
+  const innerContent = (
+    <>
+      <CardItem as="span" translateZ={50} className="resource-cover__mark" aria-hidden="true">
+        {icon}
+      </CardItem>
+      {!action && !disableNavigation && <ArrowUpRight className="resource-cover__arrow" size={18} aria-hidden="true" />}
+      <CardItem as={heading} translateZ={32} className="resource-cover__title">{title}</CardItem>
+      {detail && <CardItem as="p" translateZ={16}>{detail}</CardItem>}
+    </>
+  );
+
   return (
-    <CardContainer containerClassName="h-full py-0" className="resource-tilt h-full w-full">
+    <CardContainer containerClassName="h-full py-0" className="resource-tilt h-full w-full" disableTilt={disableTilt}>
       <CardBody className="relative h-full w-full">
-        <Link className="resource-cover" style={coverColours[colourIndex % coverColours.length]} to={to} state={state}>
-          <CardItem as="span" translateZ={50} className="resource-cover__mark" aria-hidden="true">
-            {icon}
-          </CardItem>
-          {!action && <ArrowUpRight className="resource-cover__arrow" size={18} aria-hidden="true" />}
-          <CardItem as={heading} translateZ={32} className="resource-cover__title">{title}</CardItem>
-          {detail && <CardItem as="p" translateZ={16}>{detail}</CardItem>}
-        </Link>
+        {disableNavigation ? (
+          <div className="resource-cover resource-cover--arranging" style={coverStyle}>
+            {innerContent}
+          </div>
+        ) : (
+          <Link className="resource-cover" style={coverStyle} to={to} state={state}>
+            {innerContent}
+          </Link>
+        )}
+        {topControl && <div className="resource-cover__admin-slot">{topControl}</div>}
         {action && <div className="resource-cover__action">{action}</div>}
       </CardBody>
     </CardContainer>

@@ -260,6 +260,13 @@ export const notesApi = {
     });
   },
 
+  async reorder(noteIds, meta = {}) {
+    return request('/notes/reorder', {
+      method: 'PUT',
+      body: JSON.stringify({ noteIds, ...meta }),
+    });
+  },
+
   async delete(id, deleteFile = true) {
     return request(
       `/notes/${id}?deleteFile=${deleteFile}`,
