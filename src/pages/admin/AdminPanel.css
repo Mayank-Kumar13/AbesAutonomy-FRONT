@@ -1398,3 +1398,25 @@
   }
 }
 
+/* PYQ Session Year Field inside Upload Card */
+.upload-pyq-session-box {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  padding: 0.75rem 0.9rem;
+  border-radius: 8px;
+  background: rgba(200, 155, 99, 0.06);
+  border: 1px solid rgba(200, 155, 99, 0.32);
+}
+
+.upload-pyq-session-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 0.85rem;
+}
+
+.upload-pyq-session-hint {
+  font-size: 0.77rem;
+  color: #cbd5e1;
+}
+

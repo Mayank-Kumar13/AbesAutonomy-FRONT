@@ -21,6 +21,7 @@ export default function ResourceCover({
   icon,
   to,
   state,
+  onClick,
   action,
   topControl = null,
   disableNavigation = false,
@@ -46,6 +47,10 @@ export default function ResourceCover({
           <div className="resource-cover resource-cover--arranging" style={coverStyle}>
             {innerContent}
           </div>
+        ) : onClick ? (
+          <button type="button" className="resource-cover resource-cover--interactive" style={coverStyle} onClick={onClick}>
+            {innerContent}
+          </button>
         ) : (
           <Link className="resource-cover" style={coverStyle} to={to} state={state}>
             {innerContent}

@@ -732,3 +732,35 @@
     height: 28px;
   }
 }
+
+/* ─── PYQ SESSION YEAR CONTROLS ─── */
+.breadcrumb-link--btn {
+  background: transparent;
+  border: none;
+  padding: 0;
+  font: inherit;
+  letter-spacing: inherit;
+  cursor: pointer;
+}
+
+.subject-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.back-sessions-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13.5px;
+  padding: 10px 18px;
+  white-space: nowrap;
+}
+
+.pyq-admin-session-note {
+  margin: -4px 0 18px;
+  font-size: 13px;
+  color: var(--text-secondary, #A1A1A6);
+}

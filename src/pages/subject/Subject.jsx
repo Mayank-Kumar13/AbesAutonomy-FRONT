@@ -18,6 +18,8 @@ import {
   RotateCcw,
   Check,
   ShieldCheck,
+  Calendar,
+  ArrowLeft,
 } from "lucide-react";
 import { notesApi } from "../../services/api";
 import { downloadNoteFile } from "../../utils/downloadHelper";
@@ -41,9 +43,47 @@ function arrayMove(items, fromIndex, toIndex) {
   return next;
 }
 
-function groupNotesByUnit(notesList) {
+const ARCHIVE_SESSION_KEY = "__archive__";
+
+function parseSessionStartYear(label) {
+  const match = String(label || "").match(/\b(19|20)\d{2}\b/);
+  return match ? Number(match[0]) : -1;
+}
+
+function buildPyqSessions(notesList) {
+  const sessionMap = new Map();
+  for (const note of notesList) {
+    const rawSession = typeof note.sessionYear === "string" ? note.sessionYear.trim() : "";
+    const key = rawSession || ARCHIVE_SESSION_KEY;
+    if (!sessionMap.has(key)) {
+      sessionMap.set(key, {
+        key,
+        label: rawSession || "General Archive",
+        isArchive: !rawSession,
+        notes: [],
+      });
+    }
+    sessionMap.get(key).notes.push(note);
+  }
+
+  return Array.from(sessionMap.values()).sort((a, b) => {
+    if (a.isArchive !== b.isArchive) return a.isArchive ? 1 : -1;
+    const yearA = parseSessionStartYear(a.label);
+    const yearB = parseSessionStartYear(b.label);
+    if (yearA !== yearB) return yearB - yearA;
+    return b.label.localeCompare(a.label);
+  });
+}
+
+function replaceSubsetOrder(allNotes, reorderedSubset) {
+  const subsetIds = new Set(reorderedSubset.map((n) => n._id));
+  let idx = 0;
+  return allNotes.map((note) => (subsetIds.has(note._id) ? reorderedSubset[idx++] : note));
+}
+
+function groupNotesByUnit(notesList, fallbackLabel = "General Notes") {
   const groups = notesList.reduce((acc, note) => {
-    const unit = note.unit ? `Unit ${note.unit}` : "General Notes";
+    const unit = note.unit ? `Unit ${note.unit}` : fallbackLabel;
     if (!acc[unit]) acc[unit] = [];
     acc[unit].push(note);
     return acc;
@@ -51,8 +91,8 @@ function groupNotesByUnit(notesList) {
   return Object.entries(groups);
 }
 
-function reorderNoteInUnit(notesList, unitName, sourceId, targetId) {
-  const entries = groupNotesByUnit(notesList);
+function reorderNoteInUnit(notesList, unitName, sourceId, targetId, fallbackLabel = "General Notes") {
+  const entries = groupNotesByUnit(notesList, fallbackLabel);
   let changed = false;
 
   const updated = entries.flatMap(([name, unitNotes]) => {
@@ -69,8 +109,8 @@ function reorderNoteInUnit(notesList, unitName, sourceId, targetId) {
   return changed ? updated : null;
 }
 
-function nudgeNoteInUnit(notesList, unitName, noteId, delta) {
-  const entries = groupNotesByUnit(notesList);
+function nudgeNoteInUnit(notesList, unitName, noteId, delta, fallbackLabel = "General Notes") {
+  const entries = groupNotesByUnit(notesList, fallbackLabel);
   let changed = false;
 
   const updated = entries.flatMap(([name, unitNotes]) => {
@@ -108,6 +148,10 @@ const Subject = () => {
   const [showPremiumModal, setShowPremiumModal] = useState(false);
   const [downloadingId, setDownloadingId] = useState(null);
   const [freePdfResetAt, setFreePdfResetAt] = useState(null);
+  const [selectedSession, setSelectedSession] = useState(null);
+
+  const isPyq = String(resourceType).toLowerCase() === "pyq";
+  const defaultGroupLabel = isPyq ? "Question Papers" : "General Notes";
 
   // Admin on-page reorder states
   const [isArrangeMode, setIsArrangeMode] = useState(false);
@@ -132,6 +176,9 @@ const Subject = () => {
       setPreviousNotes(null);
       setSaveStatus("idle");
       setSaveError(null);
+      setSelectedSession(null);
+      setIsArrangeMode(false);
+      setShowOrderList(false);
       try {
         const result = await notesApi.list({
           subject: heading,
@@ -242,6 +289,23 @@ const Subject = () => {
     }
   }, [dragOverId]);
 
+  const pyqSessions = useMemo(
+    () => (isPyq ? buildPyqSessions(notes) : []),
+    [isPyq, notes]
+  );
+
+  const activeSession = useMemo(() => {
+    if (!isPyq || !selectedSession) return null;
+    return pyqSessions.find((s) => s.key === selectedSession) || null;
+  }, [isPyq, pyqSessions, selectedSession]);
+
+  const visibleNotes = useMemo(() => {
+    if (!isPyq) return notes;
+    return activeSession ? activeSession.notes : [];
+  }, [activeSession, isPyq, notes]);
+
+  const showPyqSessionsView = isPyq && !activeSession;
+
   const handleDrop = useCallback((e, targetNote, unitName) => {
     e.preventDefault();
     if (!isAdmin) return;
@@ -256,11 +320,18 @@ const Subject = () => {
 
     if (!sourceId || sourceUnit !== unitName || sourceId === targetNote._id) return;
 
-    const nextNotes = reorderNoteInUnit(notes, unitName, sourceId, targetNote._id);
-    if (nextNotes) {
+    const reorderedVisible = reorderNoteInUnit(
+      visibleNotes,
+      unitName,
+      sourceId,
+      targetNote._id,
+      defaultGroupLabel
+    );
+    if (reorderedVisible) {
+      const nextNotes = isPyq ? replaceSubsetOrder(notes, reorderedVisible) : reorderedVisible;
       commitNotesOrder(nextNotes, notes);
     }
-  }, [commitNotesOrder, isAdmin, notes]);
+  }, [commitNotesOrder, defaultGroupLabel, isAdmin, isPyq, notes, visibleNotes]);
 
   const handleDragEnd = useCallback(() => {
     draggedInfoRef.current = null;
@@ -270,11 +341,18 @@ const Subject = () => {
 
   const handleNudge = useCallback((unitName, noteId, delta) => {
     if (!isAdmin) return;
-    const nextNotes = nudgeNoteInUnit(notes, unitName, noteId, delta);
-    if (nextNotes) {
+    const reorderedVisible = nudgeNoteInUnit(
+      visibleNotes,
+      unitName,
+      noteId,
+      delta,
+      defaultGroupLabel
+    );
+    if (reorderedVisible) {
+      const nextNotes = isPyq ? replaceSubsetOrder(notes, reorderedVisible) : reorderedVisible;
       commitNotesOrder(nextNotes, notes);
     }
-  }, [commitNotesOrder, isAdmin, notes]);
+  }, [commitNotesOrder, defaultGroupLabel, isAdmin, isPyq, notes, visibleNotes]);
 
   const handleUndo = useCallback(() => {
     if (!isAdmin || !previousNotes) return;
@@ -306,7 +384,8 @@ const Subject = () => {
   };
 
   const handleDownloadAll = async () => {
-    if (!notes || notes.length === 0) {
+    const downloadList = isPyq && activeSession ? visibleNotes : notes;
+    if (!downloadList || downloadList.length === 0) {
       alert("No notes available to download.");
       return;
     }
@@ -315,8 +394,8 @@ const Subject = () => {
     setIsDownloadingAll(true);
 
     try {
-      for (let i = 0; i < notes.length; i++) {
-        const note = notes[i];
+      for (let i = 0; i < downloadList.length; i++) {
+        const note = downloadList[i];
         try {
           await downloadNoteFile(
             {
@@ -339,8 +418,11 @@ const Subject = () => {
     }
   };
 
-  const groupedEntries = useMemo(() => groupNotesByUnit(notes), [notes]);
-  const effectiveArrangeMode = isAdmin && isArrangeMode && notes.length > 1;
+  const groupedEntries = useMemo(
+    () => groupNotesByUnit(visibleNotes, defaultGroupLabel),
+    [defaultGroupLabel, visibleNotes]
+  );
+  const effectiveArrangeMode = !showPyqSessionsView && isAdmin && isArrangeMode && visibleNotes.length > 1;
   const hasReorderableGroup = groupedEntries.some(([, group]) => group.length > 1);
 
   return (
@@ -360,7 +442,25 @@ const Subject = () => {
             {resourceTitle.toUpperCase()}
           </Link>
           <ChevronRight size={14} className="breadcrumb-sep" />
-          <span className="breadcrumb-current">{heading}</span>
+          {isPyq && activeSession ? (
+            <>
+              <button
+                type="button"
+                className="breadcrumb-link breadcrumb-link--btn"
+                onClick={() => {
+                  setSelectedSession(null);
+                  setIsArrangeMode(false);
+                  setShowOrderList(false);
+                }}
+              >
+                {heading}
+              </button>
+              <ChevronRight size={14} className="breadcrumb-sep" />
+              <span className="breadcrumb-current">{activeSession.label.toUpperCase()}</span>
+            </>
+          ) : (
+            <span className="breadcrumb-current">{heading}</span>
+          )}
         </nav>
 
         {/* Subject Header */}
@@ -369,15 +469,49 @@ const Subject = () => {
             <div className="subject-tags-row">
               <span className="subject-tag">Year {year}</span>
               <span className="subject-tag">{branch.toUpperCase()}</span>
-              <span className="subject-tag">{notes.length} Documents</span>
+              {isPyq && activeSession ? (
+                <>
+                  <span className="subject-tag">Session {activeSession.label}</span>
+                  <span className="subject-tag">{visibleNotes.length} Paper{visibleNotes.length === 1 ? "" : "s"}</span>
+                </>
+              ) : isPyq ? (
+                <>
+                  <span className="subject-tag">{pyqSessions.length} Session{pyqSessions.length === 1 ? "" : "s"}</span>
+                  <span className="subject-tag">{notes.length} Papers</span>
+                </>
+              ) : (
+                <span className="subject-tag">{notes.length} Documents</span>
+              )}
             </div>
-            <h1 className="subject-main-title">{heading}</h1>
-            <p className="subject-main-subtitle">{para}</p>
+            <h1 className="subject-main-title">
+              {isPyq && activeSession ? `${heading} · ${activeSession.label}` : heading}
+            </h1>
+            <p className="subject-main-subtitle">
+              {isPyq && !activeSession
+                ? `${heading} Question Papers grouped by session year (${pyqSessions.length} session${pyqSessions.length === 1 ? "" : "s"}, ${notes.length} files)`
+                : isPyq && activeSession
+                ? `${heading} Question Papers for ${activeSession.label} (${visibleNotes.length} file${visibleNotes.length === 1 ? "" : "s"})`
+                : para}
+            </p>
           </div>
 
           {/* Action Row */}
           {notes.length > 0 && (
             <div className="subject-header-actions">
+              {isPyq && activeSession && (
+                <button
+                  type="button"
+                  className="glass-btn-secondary back-sessions-btn"
+                  onClick={() => {
+                    setSelectedSession(null);
+                    setIsArrangeMode(false);
+                    setShowOrderList(false);
+                  }}
+                >
+                  <ArrowLeft size={16} />
+                  <span>All Session Years</span>
+                </button>
+              )}
               <button
                 type="button"
                 className="glass-btn-secondary download-all-btn"
@@ -392,7 +526,9 @@ const Subject = () => {
                 ) : (
                   <>
                     <Download size={16} />
-                    <span>Download All Notes</span>
+                    <span>
+                      {isPyq && activeSession ? `Download ${activeSession.label}` : "Download All Notes"}
+                    </span>
                   </>
                 )}
               </button>
@@ -401,7 +537,7 @@ const Subject = () => {
         </header>
 
         {/* Admin-Only On-Page Container Order Interface */}
-        {isAdmin && !loading && !error && notes.length > 0 && (
+        {isAdmin && !loading && !error && !showPyqSessionsView && visibleNotes.length > 0 && (
           <section className="admin-order-panel glass-clear" aria-label="Admin container order interface">
             <div className="admin-order-panel__bar">
               <div className="admin-order-panel__info">
@@ -574,6 +710,44 @@ const Subject = () => {
             </div>
             <h3>No Notes Uploaded Yet</h3>
             <p>Notes for {heading} are currently being curated and uploaded by our academic coordinators.</p>
+          </div>
+        ) : showPyqSessionsView ? (
+          <div className="subject-units-flow">
+            <section className="unit-cover-section" aria-label="PYQ Session Years">
+              <div className="unit-panel-header">
+                <div className="unit-title-wrap">
+                  <Calendar size={18} className="unit-icon" />
+                  <h2 className="unit-title">Select Session Year</h2>
+                </div>
+                <span className="unit-notes-count">
+                  {pyqSessions.length} session{pyqSessions.length === 1 ? "" : "s"}
+                </span>
+              </div>
+
+              {isAdmin && (
+                <p className="pyq-admin-session-note">
+                  Select a session year below to view or arrange the question papers inside it.
+                </p>
+              )}
+
+              <div className="resource-shelf__grid">
+                {pyqSessions.map((session, idx) => (
+                  <ResourceCover
+                    key={session.key}
+                    colourIndex={idx}
+                    heading="h3"
+                    title={session.label}
+                    icon={<Calendar size={30} strokeWidth={1.25} />}
+                    detail={`${session.notes.length} paper${session.notes.length === 1 ? "" : "s"} · Click to open`}
+                    onClick={() => {
+                      setSelectedSession(session.key);
+                      setIsArrangeMode(false);
+                      setShowOrderList(false);
+                    }}
+                  />
+                ))}
+              </div>
+            </section>
           </div>
         ) : (
           <div className="subject-units-flow">

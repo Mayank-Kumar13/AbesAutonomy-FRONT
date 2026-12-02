@@ -100,6 +100,13 @@
 .resource-cover__action button:focus-visible { outline: 2px solid #deccaa; }
 .resource-cover__action button:disabled { opacity: 0.65; cursor: wait; }
 
+.resource-cover--interactive {
+  width: 100%;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+
 .resource-cover--arranging {
   cursor: grab;
   user-select: none;

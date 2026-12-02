@@ -23,10 +23,19 @@ const RESOURCE_TYPE_LABELS = {
   theory: 'Theory Notes',
   assignment: 'Assignment',
   question_bank: 'Question Bank',
-  pyq: 'PYQ',
+  pyq: 'PYQ (Question Papers)',
   handwritten: 'Handwritten Notes',
   syllabus: 'Syllabus',
 };
+const SESSION_YEAR_PRESETS = [
+  '2026-27',
+  '2025-26',
+  '2024-25',
+  '2023-24',
+  '2022-23',
+  '2021-22',
+  '2020-21',
+];
 const BRANCH_DISPLAY_NAMES = {
   cse: 'CSE',
   it: 'IT',
@@ -80,6 +89,8 @@ const makeFileEntry = (file, defaultSyncToSupabase = true) => {
     subjectId: '',
     subject: '',
     resourceType: 'theory',
+    sessionYear: '',
+    isCustomSessionYear: false,
     description: '',
     compress: (isLarge && isCompressible) ? true : false,
     targetSizeKb: (isLarge && isCompressible) ? 7500 : 500,
@@ -209,6 +220,7 @@ export default function AdminPanel() {
   const [editingNoteId, setEditingNoteId] = useState(null);
   const [editingNoteTitle, setEditingNoteTitle] = useState('');
   const [editingNoteBranch, setEditingNoteBranch] = useState('');
+  const [editingNoteSessionYear, setEditingNoteSessionYear] = useState('');
   const [renamingId, setRenamingId] = useState(null);
 
   // ─── Reviews tab state ────────────────────────────
@@ -502,6 +514,21 @@ export default function AdminPanel() {
     );
   };
 
+  const handleEntryResourceTypeChange = (id, nextType) => {
+    setFileEntries((prev) =>
+      prev.map((entry) =>
+        entry.id === id
+          ? {
+              ...entry,
+              resourceType: nextType,
+              sessionYear: nextType === 'pyq' ? entry.sessionYear : '',
+              isCustomSessionYear: nextType === 'pyq' ? entry.isCustomSessionYear : false,
+            }
+          : entry
+      )
+    );
+  };
+
   const removeFileEntry = (id) => {
     setFileEntries((prev) => prev.filter((entry) => entry.id !== id));
   };
@@ -532,6 +559,17 @@ export default function AdminPanel() {
       return;
     }
 
+    const missingPyqSession = fileEntries.find(
+      (entry) => entry.resourceType === 'pyq' && !String(entry.sessionYear || '').trim()
+    );
+    if (missingPyqSession) {
+      setUploadMsg({
+        type: 'error',
+        text: 'Please choose a Session Year for Question Papers (PYQ).',
+      });
+      return;
+    }
+
     setUploading(true);
     setUploadProgress({ done: 0, total: fileEntries.length });
     setUploadStage('Preparing upload...');
@@ -550,6 +588,9 @@ export default function AdminPanel() {
           subjectId: entry.subjectId,
           subject: entry.subject.trim(),
           resourceType: entry.resourceType,
+          ...(entry.resourceType === 'pyq' && entry.sessionYear?.trim()
+            ? { sessionYear: entry.sessionYear.trim() }
+            : {}),
           syncToSupabase: entry.syncToSupabase !== undefined ? entry.syncToSupabase : syncToSupabase,
           uploadToSupabase: entry.syncToSupabase !== undefined ? entry.syncToSupabase : syncToSupabase,
         };
@@ -643,9 +684,18 @@ export default function AdminPanel() {
     }
     setRenamingId(note._id);
     try {
+      const cleanedSessionYear =
+        note.resourceType === 'pyq' ? editingNoteSessionYear.trim() : undefined;
       const payload = note.subjectId
-        ? { title: newTitle }
-        : { title: newTitle, branch: editingNoteBranch };
+        ? {
+            title: newTitle,
+            ...(cleanedSessionYear !== undefined ? { sessionYear: cleanedSessionYear } : {}),
+          }
+        : {
+            title: newTitle,
+            branch: editingNoteBranch,
+            ...(cleanedSessionYear !== undefined ? { sessionYear: cleanedSessionYear } : {}),
+          };
       const res = await notesApi.update(note._id, payload);
       const updatedNote = res?.data;
       setNotes((prev) =>
@@ -654,6 +704,7 @@ export default function AdminPanel() {
             ? {
                 ...n,
                 title: newTitle,
+                ...(cleanedSessionYear !== undefined ? { sessionYear: cleanedSessionYear } : {}),
                 ...(updatedNote?.branch ? { branch: updatedNote.branch } : !note.subjectId ? { branch: editingNoteBranch } : {}),
               }
             : n
@@ -1485,6 +1536,10 @@ export default function AdminPanel() {
                   const titleMissing = uploadValidationAttempted && !entry.title.trim();
                   const yearMissing = uploadValidationAttempted && !entry.year;
                   const subjectMissing = uploadValidationAttempted && entry.year && !entry.subjectId;
+                  const pyqSessionMissing =
+                    uploadValidationAttempted &&
+                    entry.resourceType === 'pyq' &&
+                    !String(entry.sessionYear || '').trim();
 
                   return (
                     <div key={entry.id} className="upload-entry-card">
@@ -1573,7 +1628,7 @@ export default function AdminPanel() {
                           <select
                             id={`upload-type-${entry.id}`}
                             value={entry.resourceType}
-                            onChange={(e) => updateFileEntry(entry.id, 'resourceType', e.target.value)}
+                            onChange={(e) => handleEntryResourceTypeChange(entry.id, e.target.value)}
                             disabled={uploading}
                           >
                             {RESOURCE_TYPES.map((r) => (
@@ -1584,6 +1639,79 @@ export default function AdminPanel() {
                           </select>
                         </div>
                       </div>
+
+                      {/* PYQ Question Paper Session Year Selector */}
+                      {entry.resourceType === 'pyq' && (
+                        <div className="upload-pyq-session-box">
+                          <div className="upload-pyq-session-grid">
+                            <div className="upload-field">
+                              <label htmlFor={`upload-session-${entry.id}`}>Question Paper Session Year *</label>
+                              <select
+                                id={`upload-session-${entry.id}`}
+                                className={pyqSessionMissing ? 'has-error' : ''}
+                                value={
+                                  entry.isCustomSessionYear
+                                    ? '__custom__'
+                                    : SESSION_YEAR_PRESETS.includes(entry.sessionYear)
+                                    ? entry.sessionYear
+                                    : ''
+                                }
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  if (val === '__custom__') {
+                                    setFileEntries((prev) =>
+                                      prev.map((item) =>
+                                        item.id === entry.id
+                                          ? { ...item, isCustomSessionYear: true, sessionYear: '' }
+                                          : item
+                                      )
+                                    );
+                                  } else {
+                                    setFileEntries((prev) =>
+                                      prev.map((item) =>
+                                        item.id === entry.id
+                                          ? { ...item, isCustomSessionYear: false, sessionYear: val }
+                                          : item
+                                      )
+                                    );
+                                  }
+                                }}
+                                disabled={uploading}
+                              >
+                                <option value="">Select Session Year (e.g. 2025-26)</option>
+                                {SESSION_YEAR_PRESETS.map((sy) => (
+                                  <option key={sy} value={sy}>{sy}</option>
+                                ))}
+                                <option value="__custom__">Other / Enter Custom Session...</option>
+                              </select>
+                              {pyqSessionMissing && !entry.isCustomSessionYear && (
+                                <span className="upload-field-error">Select a session year for PYQ.</span>
+                              )}
+                            </div>
+
+                            {entry.isCustomSessionYear && (
+                              <div className="upload-field">
+                                <label htmlFor={`upload-custom-session-${entry.id}`}>Custom Session Year *</label>
+                                <input
+                                  id={`upload-custom-session-${entry.id}`}
+                                  type="text"
+                                  className={pyqSessionMissing ? 'has-error' : ''}
+                                  value={entry.sessionYear}
+                                  onChange={(e) => updateFileEntry(entry.id, 'sessionYear', e.target.value)}
+                                  placeholder="e.g. 2019-20 or Odd Sem 2024"
+                                  disabled={uploading}
+                                />
+                                {pyqSessionMissing && (
+                                  <span className="upload-field-error">Enter a custom session year.</span>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                          <span className="upload-pyq-session-hint">
+                            Students opening this subject under PYQ Papers will first see session year folders (e.g. {entry.sessionYear || '2025-26'}), then files inside.
+                          </span>
+                        </div>
+                      )}
 
                       {/* Read-Only Automatic Subject-to-Branch Mapping Preview */}
                       <div className={`upload-branch-preview ${selectedSubjectOption ? 'is-mapped' : ''}`} aria-live="polite">
@@ -1847,7 +1975,48 @@ export default function AdminPanel() {
                         )}
                       </td>
                       <td>{n.year}</td>
-                      <td>{n.resourceType}</td>
+                      <td>
+                        {editingNoteId === n._id && n.resourceType === 'pyq' ? (
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                            <span>{n.resourceType}</span>
+                            <input
+                              type="text"
+                              value={editingNoteSessionYear}
+                              onChange={(e) => setEditingNoteSessionYear(e.target.value)}
+                              placeholder="Session (e.g. 2025-26)"
+                              style={{
+                                background: '#0b0d10',
+                                border: '1px solid #c89b63',
+                                borderRadius: '4px',
+                                padding: '0.25rem 0.45rem',
+                                color: '#e2e8f0',
+                                fontSize: '0.78rem',
+                                width: '125px',
+                              }}
+                            />
+                          </div>
+                        ) : (
+                          <span>
+                            {n.resourceType}
+                            {n.resourceType === 'pyq' && n.sessionYear && (
+                              <span
+                                style={{
+                                  marginLeft: '6px',
+                                  fontSize: '0.72rem',
+                                  padding: '1px 6px',
+                                  borderRadius: '999px',
+                                  backgroundColor: 'rgba(200, 155, 99, 0.16)',
+                                  border: '1px solid rgba(200, 155, 99, 0.35)',
+                                  color: '#f3d299',
+                                  whiteSpace: 'nowrap',
+                                }}
+                              >
+                                {n.sessionYear}
+                              </span>
+                            )}
+                          </span>
+                        )}
+                      </td>
                       <td>
                         {n.isPublished ? (
                           <span style={{color: '#4ade80'}}>Approved</span>
@@ -1918,6 +2087,7 @@ export default function AdminPanel() {
                               setEditingNoteId(n._id);
                               setEditingNoteTitle(n.title);
                               setEditingNoteBranch(Array.isArray(n.branch) ? (n.branch[0] || 'common') : (n.branch || 'common'));
+                              setEditingNoteSessionYear(n.sessionYear || '');
                             }}
                           >
                             Edit
