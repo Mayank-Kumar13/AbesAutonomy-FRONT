@@ -343,9 +343,18 @@ export const subjectsApi = {
     const qs = params.toString();
     return request(`/subjects${qs ? `?${qs}` : ''}`, options);
   },
-  
+
   async getAllSubjects(options = {}) {
     return request('/subjects/all', options);
+  },
+
+  async getSubjectOptions(year, options = {}) {
+    const params = new URLSearchParams();
+    if (year !== undefined && year !== null && year !== '') {
+      params.append('year', String(year));
+    }
+    const qs = params.toString();
+    return request(`/subjects/options${qs ? `?${qs}` : ''}`, options);
   },
 
   async createSubject(subjectData) {
@@ -423,8 +432,8 @@ const postFormWithProgress = (url, formData, { onProgress, timeoutMs = 180000 } 
         xhr.status === 413
           ? 'File is too large for upload proxy (413). Enable compression or reduce size below 25 MB.'
           : xhr.status === 504
-          ? 'Upload timed out waiting for storage server (504). Please try again.'
-          : `Upload failed with status ${xhr.status}`;
+            ? 'Upload timed out waiting for storage server (504). Please try again.'
+            : `Upload failed with status ${xhr.status}`;
       const error = new Error(data?.message || fallbackMsg);
       error.status = xhr.status;
       error.data = data;
@@ -777,4 +786,4 @@ export const adminPremiumApi = {
     return request(`/admin/premium/coupons/${id}/redemptions`);
   },
 };
-
+

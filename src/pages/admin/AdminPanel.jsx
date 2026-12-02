@@ -11,11 +11,54 @@ import TopReadersLeaderboard from './TopReadersLeaderboard';
 import SupabasePdfManager from './SupabasePdfManager';
 import PremiumManagement from './PremiumManagement';
 import AdsManagementPanel from './AdsManagementPanel';
+import SearchableSubjectSelect from './SearchableSubjectSelect';
+import { FileText, Lock, Layers } from 'lucide-react';
 
 const BRANCHES_Y1 = ['electrical', 'electronics', 'common'];
 const BRANCHES_Y2 = ['cse', 'ds', 'aiml', 'ece', 'elce', 'common'];
-const BRANCHES = Array.from(new Set(['cse', 'it', 'me', 'aids', 'ds', 'aiml', 'ece', 'elce', 'electrical', 'electronics', 'common']));
+const LEGACY_EDIT_BRANCHES = ['cse', 'it', 'me', 'aids', 'ds', 'aiml', 'ece', 'elce', 'electrical', 'electronics', 'common'];
+const ACADEMIC_YEARS = [1, 2, 3, 4];
 const RESOURCE_TYPES = ['theory', 'assignment', 'question_bank', 'pyq', 'handwritten', 'syllabus'];
+const RESOURCE_TYPE_LABELS = {
+  theory: 'Theory Notes',
+  assignment: 'Assignment',
+  question_bank: 'Question Bank',
+  pyq: 'PYQ',
+  handwritten: 'Handwritten Notes',
+  syllabus: 'Syllabus',
+};
+const BRANCH_DISPLAY_NAMES = {
+  cse: 'CSE',
+  it: 'IT',
+  me: 'Mechanical (ME)',
+  aids: 'CSE (AI & DS)',
+  ds: 'CSE (Data Science)',
+  aiml: 'CSE (AI & ML)',
+  ece: 'ECE',
+  elce: 'ELCE',
+  electrical: 'Electrical Group',
+  electronics: 'Electronics Group',
+  common: 'All Branches (Common)',
+};
+
+const formatFileType = (file) => {
+  const name = file?.name || '';
+  const dotIdx = name.lastIndexOf('.');
+  if (dotIdx !== -1 && dotIdx < name.length - 1) {
+    return name.slice(dotIdx + 1).toUpperCase();
+  }
+  const mime = file?.type || '';
+  if (mime.includes('/')) {
+    return mime.split('/')[1].toUpperCase();
+  }
+  return 'FILE';
+};
+
+const formatFileSize = (bytes = 0) => {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+};
 
 const isCompressibleFile = (file) =>
   Boolean(
@@ -28,16 +71,14 @@ let fileEntryIdCounter = 0;
 const makeFileEntry = (file, defaultSyncToSupabase = true) => {
   const isCompressible = isCompressibleFile(file);
   const isLarge = file.size > 10 * 1024 * 1024; // > 10 MB
-  
+
   return {
     id: `${Date.now()}-${fileEntryIdCounter++}`,
     file,
-    title: file.name.replace(/\.(pdf|png|jpe?g|webp)$/i, ''),
-    year: 1,
+    title: file.name.replace(/\.[^/.]+$/, ''),
+    year: '',
+    subjectId: '',
     subject: '',
-    branch: 'common',
-    allowMultipleBranches: false,
-    branches: ['common'],
     resourceType: 'theory',
     description: '',
     compress: (isLarge && isCompressible) ? true : false,
@@ -177,9 +218,10 @@ export default function AdminPanel() {
   const [deletingReviewId, setDeletingReviewId] = useState(null);
   const reviewsLoadedRef = useRef(false);
 
-  const [subjects, setSubjects] = useState([]);
-  const [subjectsLoading, setSubjectsLoading] = useState(false);
-  const [subjectsError, setSubjectsError] = useState('');
+  const [subjectsByYear, setSubjectsByYear] = useState({});
+  const [subjectLoadingByYear, setSubjectLoadingByYear] = useState({});
+  const [subjectErrorByYear, setSubjectErrorByYear] = useState({});
+  const [uploadValidationAttempted, setUploadValidationAttempted] = useState(false);
 
   // ─── Activities tab state ────────────────────────────
   const [activities, setActivities] = useState([]);
@@ -342,24 +384,40 @@ export default function AdminPanel() {
     }
   }, [user, tab]);
 
-  const loadSubjects = useCallback(async () => {
-    setSubjectsLoading(true);
+  const subjectsByYearRef = useRef({});
+  useEffect(() => {
+    subjectsByYearRef.current = subjectsByYear;
+  }, [subjectsByYear]);
+
+  const loadSubjectsForYear = useCallback(async (year, { force = false } = {}) => {
+    const cleanYear = Number(year);
+    if (!cleanYear) return;
+    if (!force && Array.isArray(subjectsByYearRef.current[cleanYear])) return;
+
+    setSubjectLoadingByYear((prev) => ({ ...prev, [cleanYear]: true }));
+    setSubjectErrorByYear((prev) => ({ ...prev, [cleanYear]: '' }));
+
     try {
-      const res = await subjectsApi.getAllSubjects();
-      setSubjects(res.data || []);
-      setSubjectsError('');
+      const res = await subjectsApi.getSubjectOptions(cleanYear);
+      setSubjectsByYear((prev) => ({ ...prev, [cleanYear]: res.data || [] }));
     } catch (err) {
-      setSubjectsError(err.message || 'Failed to load subjects.');
+      setSubjectErrorByYear((prev) => ({
+        ...prev,
+        [cleanYear]: err.message || `Failed to load subjects for Year ${cleanYear}.`,
+      }));
     } finally {
-      setSubjectsLoading(false);
+      setSubjectLoadingByYear((prev) => ({ ...prev, [cleanYear]: false }));
     }
   }, []);
 
   useEffect(() => {
-    if (tab === 'uploads' && !notesLoadedRef.current) {
-      notesLoadedRef.current = true;
-      loadNotes();
-      loadSubjects();
+    if (tab === 'uploads') {
+      // Clear cached subject options on entering Uploads so edits from Subject Management reflect live
+      setSubjectsByYear({});
+      if (!notesLoadedRef.current) {
+        notesLoadedRef.current = true;
+        loadNotes();
+      }
     }
     if (tab === 'reviews' && !reviewsLoadedRef.current) {
       reviewsLoadedRef.current = true;
@@ -380,8 +438,9 @@ export default function AdminPanel() {
 
   const handleFilesChange = (e) => {
     const selected = Array.from(e.target.files || []);
-    
+
     setUploadMsg(null);
+    setUploadValidationAttempted(false);
 
     const validFiles = [];
     const invalidFiles = [];
@@ -415,6 +474,34 @@ export default function AdminPanel() {
     );
   };
 
+  const handleEntryYearChange = (id, rawYear) => {
+    const nextYear = rawYear ? Number(rawYear) : '';
+    setFileEntries((prev) =>
+      prev.map((entry) =>
+        entry.id === id
+          ? { ...entry, year: nextYear, subjectId: '', subject: '' }
+          : entry
+      )
+    );
+    if (nextYear) {
+      loadSubjectsForYear(nextYear, { force: !subjectsByYear[nextYear] });
+    }
+  };
+
+  const handleEntrySubjectChange = (id, subjectOption) => {
+    setFileEntries((prev) =>
+      prev.map((entry) =>
+        entry.id === id
+          ? {
+              ...entry,
+              subjectId: subjectOption?.subjectId || '',
+              subject: subjectOption?.name || '',
+            }
+          : entry
+      )
+    );
+  };
+
   const removeFileEntry = (id) => {
     setFileEntries((prev) => prev.filter((entry) => entry.id !== id));
   };
@@ -423,20 +510,25 @@ export default function AdminPanel() {
     setFileEntries([]);
     setUploadProgress(null);
     setUploadStage('');
+    setUploadValidationAttempted(false);
   };
 
   const handleUploadSubmit = async (e) => {
     e.preventDefault();
     setUploadMsg(null);
+    setUploadValidationAttempted(true);
 
     if (fileEntries.length === 0) {
       setUploadMsg({ type: 'error', text: 'Please choose at least one file to upload.' });
       return;
     }
 
-    const missing = fileEntries.find((entry) => !entry.title.trim() || !entry.subject.trim());
+    const missing = fileEntries.find((entry) => !entry.title.trim() || !entry.year || !entry.subjectId);
     if (missing) {
-      setUploadMsg({ type: 'error', text: 'Title and subject are required for every file.' });
+      setUploadMsg({
+        type: 'error',
+        text: 'File Title, Academic Year, and Subject are required for every selected file.',
+      });
       return;
     }
 
@@ -451,20 +543,13 @@ export default function AdminPanel() {
     // many large file uploads simultaneously.
     for (const entry of fileEntries) {
       try {
-        const isMultiple = entry.allowMultipleBranches && entry.branches && entry.branches.length > 0;
-        const branchList = isMultiple ? entry.branches : [entry.branch];
-
-        if (branchList.length === 0) {
-          throw new Error('No branch selected for ' + entry.file.name);
-        }
-
         const metadata = {
           title: entry.title.trim(),
           description: entry.description.trim(),
+          year: Number(entry.year),
+          subjectId: entry.subjectId,
           subject: entry.subject.trim(),
-          branch: branchList,
           resourceType: entry.resourceType,
-          year: entry.year,
           syncToSupabase: entry.syncToSupabase !== undefined ? entry.syncToSupabase : syncToSupabase,
           uploadToSupabase: entry.syncToSupabase !== undefined ? entry.syncToSupabase : syncToSupabase,
         };
@@ -514,7 +599,7 @@ export default function AdminPanel() {
     setUploadStage('');
 
     if (failed.length === 0) {
-      setUploadMsg({ type: 'success', text: `${succeeded} file${succeeded === 1 ? '' : 's'} uploaded successfully.` });
+      setUploadMsg({ type: 'success', text: `${succeeded} file${succeeded === 1 ? '' : 's'} uploaded cleanly with automatic subject-to-branch mapping.` });
       resetUploadForm();
     } else {
       setUploadMsg({
@@ -558,8 +643,22 @@ export default function AdminPanel() {
     }
     setRenamingId(note._id);
     try {
-      await notesApi.update(note._id, { title: newTitle, branch: editingNoteBranch });
-      setNotes((prev) => prev.map((n) => n._id === note._id ? { ...n, title: newTitle, branch: editingNoteBranch } : n));
+      const payload = note.subjectId
+        ? { title: newTitle }
+        : { title: newTitle, branch: editingNoteBranch };
+      const res = await notesApi.update(note._id, payload);
+      const updatedNote = res?.data;
+      setNotes((prev) =>
+        prev.map((n) =>
+          n._id === note._id
+            ? {
+                ...n,
+                title: newTitle,
+                ...(updatedNote?.branch ? { branch: updatedNote.branch } : !note.subjectId ? { branch: editingNoteBranch } : {}),
+              }
+            : n
+        )
+      );
       setEditingNoteId(null);
       setNotesError('');
       alert(`Successfully updated note`);
@@ -1271,8 +1370,8 @@ export default function AdminPanel() {
                 <p>The system now automatically compresses large Image/PDF files (over 10MB) before uploading. (Note: PPT/Word files cannot be auto-compressed and have a strict 25MB limit).</p>
               </div>
               <div className="guide-card">
-                <h4>Select Branch Carefully</h4>
-                <p>Ensure you are only uploading files for your assigned branch/subject. If a subject belongs to multiple branches, check "Allow multiple groups".</p>
+                <h4>Automatic Branch Mapping</h4>
+                <p>Select the Academic Year and Subject carefully — the system automatically links your file across all applicable branches with zero duplicates.</p>
               </div>
               <div className="guide-card">
                 <h4>Naming Convention</h4>
@@ -1375,224 +1474,226 @@ export default function AdminPanel() {
 
             {fileEntries.length > 0 && (
               <div className="upload-entries">
-                {fileEntries.map((entry) => (
-                  <div key={entry.id} className="upload-entry-card">
-                    <div className="upload-entry-header">
-                      <span className="upload-entry-filename">{entry.file.name}</span>
-                      <button
-                        type="button"
-                        className="upload-entry-remove"
-                        onClick={() => removeFileEntry(entry.id)}
-                        disabled={uploading}
-                      >
-                        Remove
-                      </button>
-                    </div>
+                {fileEntries.map((entry) => {
+                  const yearNumber = entry.year ? Number(entry.year) : '';
+                  const yearSubjects = yearNumber ? (subjectsByYear[yearNumber] || []) : [];
+                  const yearLoading = yearNumber ? Boolean(subjectLoadingByYear[yearNumber]) : false;
+                  const yearError = yearNumber ? (subjectErrorByYear[yearNumber] || '') : '';
+                  const selectedSubjectOption = yearSubjects.find((s) => s.subjectId === entry.subjectId) || null;
+                  const fileTypeLabel = formatFileType(entry.file);
+                  const fileSizeLabel = formatFileSize(entry.file.size);
+                  const titleMissing = uploadValidationAttempted && !entry.title.trim();
+                  const yearMissing = uploadValidationAttempted && !entry.year;
+                  const subjectMissing = uploadValidationAttempted && entry.year && !entry.subjectId;
 
-                    <div className="upload-grid">
-                      <div className="upload-field">
-                        <label>Title *</label>
-                        <input
-                          type="text"
-                          value={entry.title}
-                          onChange={(e) => updateFileEntry(entry.id, 'title', e.target.value)}
-                          placeholder="e.g. Unit 3 - Digital Electronics Notes"
-                          disabled={uploading}
-                        />
-                      </div>
-
-                      <div className="upload-field">
-                        <label>Year *</label>
-                        <select
-                          value={entry.year}
-                          onChange={(e) => {
-                            const newYear = Number(e.target.value);
-                            updateFileEntry(entry.id, 'year', newYear);
-                            updateFileEntry(entry.id, 'subject', '');
-                            if (newYear === 2) {
-                              updateFileEntry(entry.id, 'branch', 'cse');
-                              updateFileEntry(entry.id, 'branches', ['cse']);
-                            } else {
-                              updateFileEntry(entry.id, 'branch', 'common');
-                              updateFileEntry(entry.id, 'branches', ['common']);
-                            }
-                          }}
+                  return (
+                    <div key={entry.id} className="upload-entry-card">
+                      <div className="upload-entry-header">
+                        <div className="upload-entry-filemeta">
+                          <span className="upload-entry-fileicon" aria-hidden="true">
+                            <FileText size={16} />
+                          </span>
+                          <span className="upload-entry-filename">{entry.file.name}</span>
+                          <div className="upload-entry-badges">
+                            <span className="upload-meta-pill upload-meta-pill--type">{fileTypeLabel}</span>
+                            <span className="upload-meta-pill upload-meta-pill--size">{fileSizeLabel}</span>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          className="upload-entry-remove"
+                          onClick={() => removeFileEntry(entry.id)}
                           disabled={uploading}
                         >
-                          <option value={1}>Year 1</option>
-                          <option value={2}>Year 2</option>
-                        </select>
+                          Remove
+                        </button>
                       </div>
 
-                      <div className="upload-field">
-                        <label>Subject *</label>
-                        {subjectsLoading ? (
-                          <select disabled value="">
-                            <option value="">Loading subjects...</option>
-                          </select>
-                        ) : subjectsError ? (
-                          <div className="admin-error">{subjectsError}</div>
-                        ) : (
+                      {/* Row 1: File Title (Full Width) */}
+                      <div className="upload-row-full">
+                        <div className="upload-field">
+                          <label htmlFor={`upload-title-${entry.id}`}>File Title *</label>
+                          <input
+                            id={`upload-title-${entry.id}`}
+                            type="text"
+                            className={titleMissing ? 'has-error' : ''}
+                            value={entry.title}
+                            onChange={(e) => updateFileEntry(entry.id, 'title', e.target.value)}
+                            placeholder="e.g. Unit 1 - Operating Systems Notes"
+                            disabled={uploading}
+                          />
+                          {titleMissing && (
+                            <span className="upload-field-error">File title is required.</span>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Row 2: Academic Year -> Subject -> Resource Type */}
+                      <div className="upload-row-meta">
+                        <div className="upload-field">
+                          <label htmlFor={`upload-year-${entry.id}`}>Academic Year *</label>
                           <select
-                            value={entry.subject}
-                            onChange={(e) => updateFileEntry(entry.id, 'subject', e.target.value)}
+                            id={`upload-year-${entry.id}`}
+                            className={yearMissing ? 'has-error' : ''}
+                            value={entry.year}
+                            onChange={(e) => handleEntryYearChange(entry.id, e.target.value)}
                             disabled={uploading}
                           >
-                            <option value="" disabled>Select Subject ▼</option>
-                            {subjects
-                              .filter((s) => s.year === entry.year)
-                              .map((s) => (
-                                <option key={s._id || s.name} value={s.name}>
-                                  {s.name}
-                                </option>
-                              ))}
+                            <option value="">Select Year</option>
+                            {ACADEMIC_YEARS.map((yr) => (
+                              <option key={yr} value={yr}>Year {yr}</option>
+                            ))}
                           </select>
-                        )}
+                          {yearMissing && (
+                            <span className="upload-field-error">Select an academic year.</span>
+                          )}
+                        </div>
+
+                        <div className="upload-field">
+                          <label htmlFor={`upload-subject-${entry.id}`}>Subject *</label>
+                          <SearchableSubjectSelect
+                            id={`upload-subject-${entry.id}`}
+                            year={yearNumber}
+                            value={entry.subjectId}
+                            options={yearSubjects}
+                            loading={yearLoading}
+                            error={yearError}
+                            disabled={uploading}
+                            hasValidationError={Boolean(subjectMissing)}
+                            onChange={(opt) => handleEntrySubjectChange(entry.id, opt)}
+                            onRetry={() => loadSubjectsForYear(yearNumber, { force: true })}
+                          />
+                          {subjectMissing && (
+                            <span className="upload-field-error">Select a subject for Year {yearNumber}.</span>
+                          )}
+                        </div>
+
+                        <div className="upload-field">
+                          <label htmlFor={`upload-type-${entry.id}`}>Resource Type *</label>
+                          <select
+                            id={`upload-type-${entry.id}`}
+                            value={entry.resourceType}
+                            onChange={(e) => updateFileEntry(entry.id, 'resourceType', e.target.value)}
+                            disabled={uploading}
+                          >
+                            {RESOURCE_TYPES.map((r) => (
+                              <option key={r} value={r}>
+                                {RESOURCE_TYPE_LABELS[r] || r.replace('_', ' ')}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
                       </div>
 
-                      <div className="upload-field">
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                          <label>Group / Branch</label>
-                          <label style={{ fontSize: '0.8rem', display: 'flex', alignItems: 'center', gap: '4px', cursor: 'pointer', fontWeight: 'normal' }}>
-                            <input
-                              type="checkbox"
-                              checked={entry.allowMultipleBranches || false}
-                              onChange={(e) => updateFileEntry(entry.id, 'allowMultipleBranches', e.target.checked)}
-                              disabled={uploading}
-                            />
-                            Allow Multiple Branch
-                          </label>
+                      {/* Read-Only Automatic Subject-to-Branch Mapping Preview */}
+                      <div className={`upload-branch-preview ${selectedSubjectOption ? 'is-mapped' : ''}`} aria-live="polite">
+                        <div className="upload-branch-preview__icon" aria-hidden="true">
+                          {selectedSubjectOption ? <Layers size={14} /> : <Lock size={14} />}
                         </div>
-                        {entry.allowMultipleBranches ? (
-                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', background: '#0b0d10', padding: '0.5rem', borderRadius: '4px', border: '1px solid #2d3748' }}>
-                            {(entry.year === 1 ? BRANCHES_Y1 : BRANCHES_Y2).map((b) => (
-                              <label key={b} style={{ display: 'flex', alignItems: 'center', gap: '4px', fontSize: '0.85rem', cursor: 'pointer' }}>
-                                <input
-                                  type="checkbox"
-                                  value={b}
-                                  checked={(entry.branches || []).includes(b)}
-                                  onChange={(e) => {
-                                    const checked = e.target.checked;
-                                    let newBranches = [...(entry.branches || [])];
-                                    if (checked) {
-                                      newBranches.push(b);
-                                    } else {
-                                      newBranches = newBranches.filter((branch) => branch !== b);
-                                    }
-                                    updateFileEntry(entry.id, 'branches', newBranches);
-                                  }}
-                                  disabled={uploading}
-                                />
-                                {b.toUpperCase()}
-                              </label>
-                            ))}
+                        {selectedSubjectOption ? (
+                          <div className="upload-branch-preview__body">
+                            <span className="upload-branch-preview__label">
+                              Automatically visible in{selectedSubjectOption.isCommon ? ` (Year ${selectedSubjectOption.year})` : ':'}
+                            </span>
+                            <div className="upload-branch-preview__chips">
+                              {selectedSubjectOption.branches.map((b) => (
+                                <span key={b} className="upload-branch-chip" title={BRANCH_DISPLAY_NAMES[b] || b.toUpperCase()}>
+                                  {b === 'common'
+                                    ? `ALL YEAR ${selectedSubjectOption.year} BRANCHES`
+                                    : b.toUpperCase()}
+                                </span>
+                              ))}
+                            </div>
+                            <span className="upload-branch-preview__note">
+                              1 stored file • single record mapped by curriculum
+                            </span>
                           </div>
                         ) : (
-                          <select
-                            value={entry.branch}
-                            onChange={(e) => updateFileEntry(entry.id, 'branch', e.target.value)}
-                            disabled={uploading}
-                          >
-                            {(entry.year === 1 ? BRANCHES_Y1 : BRANCHES_Y2).map((b) => (
-                              <option key={b} value={b}>{b.toUpperCase()}</option>
-                            ))}
-                          </select>
+                          <span className="upload-branch-preview__hint">
+                            {!yearNumber
+                              ? 'Select Academic Year and Subject to automatically map applicable branches.'
+                              : yearSubjects.length === 0 && !yearLoading && !yearError
+                              ? `No active subjects configured for Year ${yearNumber}. Add subjects in the Subjects tab first.`
+                              : 'Choose a Subject above — applicable branches are assigned automatically (read-only).'}
+                          </span>
                         )}
                       </div>
 
-                      <div className="upload-field">
-                        <label>Resource Type</label>
-                        <select
-                          value={entry.resourceType}
-                          onChange={(e) => updateFileEntry(entry.id, 'resourceType', e.target.value)}
-                          disabled={uploading}
-                        >
-                          {RESOURCE_TYPES.map((r) => (
-                            <option key={r} value={r}>{r.replace('_', ' ')}</option>
-                          ))}
-                        </select>
+                      {/* Row 3: Optional Description (Full Width) */}
+                      <div className="upload-row-full">
+                        <div className="upload-field">
+                          <label htmlFor={`upload-desc-${entry.id}`}>Description (Optional)</label>
+                          <textarea
+                            id={`upload-desc-${entry.id}`}
+                            rows={2}
+                            value={entry.description}
+                            onChange={(e) => updateFileEntry(entry.id, 'description', e.target.value)}
+                            placeholder="Optional short description"
+                            disabled={uploading}
+                          />
+                        </div>
                       </div>
-                    </div>
 
-                    <div className="upload-field">
-                      <label>Description</label>
-                      <textarea
-                        rows={2}
-                        value={entry.description}
-                        onChange={(e) => updateFileEntry(entry.id, 'description', e.target.value)}
-                        placeholder="Optional short description"
-                        disabled={uploading}
-                      />
-                    </div>
-                    
-                    <div className="upload-field" style={{ display: 'flex', flexDirection: 'column', gap: '8px', paddingBottom: '10px' }}>
-                      <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', userSelect: 'none' }}>
-                        <input
-                          type="checkbox"
-                          checked={entry.syncToSupabase !== undefined ? entry.syncToSupabase : syncToSupabase}
-                          onChange={(e) => updateFileEntry(entry.id, 'syncToSupabase', e.target.checked)}
-                          disabled={uploading}
-                          style={{ accentColor: '#38bdf8', width: '16px', height: '16px' }}
-                        />
-                        <span style={{ fontSize: '0.85rem', color: (entry.syncToSupabase ?? syncToSupabase) ? '#38bdf8' : '#cbd5e1', fontWeight: 500 }}>
-                          Also upload to Supabase Storage (Backup copy)
-                        </span>
-                      </label>
-
-                      {isCompressibleFile(entry.file) && (
-                        <>
-                          <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer' }}>
+                      {/* Row 4: Backup & Compression Controls */}
+                      <div className="upload-options-bar">
+                        <div className="upload-options-checks">
+                          <label className="upload-check-label upload-check-label--supabase">
                             <input
                               type="checkbox"
-                              checked={entry.compress || false}
-                              onChange={(e) => updateFileEntry(entry.id, 'compress', e.target.checked)}
+                              checked={entry.syncToSupabase !== undefined ? entry.syncToSupabase : syncToSupabase}
+                              onChange={(e) => updateFileEntry(entry.id, 'syncToSupabase', e.target.checked)}
                               disabled={uploading}
                             />
-                            <span>Compress Image/PDF File (Flattens PDF text)</span>
+                            <span>Also upload to Supabase Storage (Backup copy)</span>
                           </label>
-                          
-                          {entry.compress && (
-                            <div style={{ paddingLeft: '24px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                              <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                                <span style={{ fontSize: '0.85rem', color: '#9ca3af' }}>Target Size (KB):</span>
-                                <input 
-                                  type="number" 
-                                  min="10" 
-                                  max="50000" 
-                                  value={entry.targetSizeKb || ''} 
-                                  onChange={(e) => updateFileEntry(entry.id, 'targetSizeKb', e.target.value ? Number(e.target.value) : null)}
-                                  disabled={uploading}
-                                  placeholder="e.g. 200"
-                                  style={{ 
-                                    width: '100px', 
-                                    padding: '4px 8px', 
-                                    background: '#1a1d24', 
-                                    border: '1px solid #374151', 
-                                    color: '#fff', 
-                                    borderRadius: '4px' 
-                                  }}
-                                />
-                                <span style={{ fontSize: '0.75rem', color: '#9ca3af' }}>(Original: {Math.round(entry.file.size / 1024)} KB)</span>
-                              </div>
-                              
-                              {entry.autoCompressed && (
-                                <p style={{ margin: 0, fontSize: '0.8rem', color: '#d9a441' }}>
-                                  ⚠️ File is over 10,000 KB and was auto-compressed.
-                                </p>
-                              )}
-                              
-                              {entry.targetSizeKb && entry.targetSizeKb < (entry.file.size / 1024) * 0.25 && (
-                                <p style={{ margin: 0, fontSize: '0.8rem', color: '#ef4444' }}>
-                                  ⚠️ Warning: You reduced the target size too much. This will cause a noticeable drop in quality!
-                                </p>
-                              )}
-                            </div>
+
+                          {isCompressibleFile(entry.file) && (
+                            <label className="upload-check-label">
+                              <input
+                                type="checkbox"
+                                checked={entry.compress || false}
+                                onChange={(e) => updateFileEntry(entry.id, 'compress', e.target.checked)}
+                                disabled={uploading}
+                              />
+                              <span>Compress Image/PDF File (Flattens PDF text)</span>
+                            </label>
                           )}
-                        </>
-                      )}
+                        </div>
+
+                        {isCompressibleFile(entry.file) && entry.compress && (
+                          <div className="upload-compress-settings">
+                            <div className="upload-compress-row">
+                              <span className="upload-compress-label">Target Size (KB):</span>
+                              <input
+                                type="number"
+                                min="10"
+                                max="50000"
+                                value={entry.targetSizeKb || ''}
+                                onChange={(e) => updateFileEntry(entry.id, 'targetSizeKb', e.target.value ? Number(e.target.value) : null)}
+                                disabled={uploading}
+                                placeholder="e.g. 200"
+                                className="upload-compress-input"
+                              />
+                              <span className="upload-compress-orig">(Original: {Math.round(entry.file.size / 1024)} KB)</span>
+                            </div>
+
+                            {entry.autoCompressed && (
+                              <p className="upload-compress-warn is-amber">
+                                ⚠️ File is over 10,000 KB and was auto-compressed.
+                              </p>
+                            )}
+
+                            {entry.targetSizeKb && entry.targetSizeKb < (entry.file.size / 1024) * 0.25 && (
+                              <p className="upload-compress-warn is-danger">
+                                ⚠️ Warning: You reduced the target size too much. This will cause a noticeable drop in quality!
+                              </p>
+                            )}
+                          </div>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
 
@@ -1637,12 +1738,17 @@ export default function AdminPanel() {
                   <option value="all">All Years</option>
                   <option value="1">Year 1</option>
                   <option value="2">Year 2</option>
+                  <option value="3">Year 3</option>
+                  <option value="4">Year 4</option>
                 </select>
                 <select className="admin-filter-select" value={uploadsBranchFilter} onChange={(e) => setUploadsBranchFilter(e.target.value)}>
                   <option value="all">All Branches</option>
                   <option value="cse">CSE</option>
                   <option value="ds">DS</option>
                   <option value="aiml">AIML</option>
+                  <option value="it">IT</option>
+                  <option value="me">ME</option>
+                  <option value="aids">AIDS</option>
                   <option value="ece">ECE</option>
                   <option value="elce">ELCE</option>
                   <option value="electrical">Electrical</option>
@@ -1717,7 +1823,7 @@ export default function AdminPanel() {
                       </td>
                       <td>{n.subject}</td>
                       <td>
-                        {editingNoteId === n._id ? (
+                        {editingNoteId === n._id && !n.subjectId ? (
                           <select
                             value={editingNoteBranch}
                             onChange={(e) => setEditingNoteBranch(e.target.value)}
@@ -1730,12 +1836,14 @@ export default function AdminPanel() {
                               fontSize: '0.85rem'
                             }}
                           >
-                            {(n.year === 1 ? BRANCHES_Y1 : BRANCHES_Y2).map(b => (
+                            {(n.year === 1 ? BRANCHES_Y1 : n.year === 2 ? BRANCHES_Y2 : LEGACY_EDIT_BRANCHES).map(b => (
                               <option key={b} value={b}>{b}</option>
                             ))}
                           </select>
                         ) : (
-                          Array.isArray(n.branch) ? n.branch.join(', ') : n.branch
+                          <span>
+                            {Array.isArray(n.branch) ? n.branch.join(', ') : n.branch}
+                          </span>
                         )}
                       </td>
                       <td>{n.year}</td>
@@ -1806,7 +1914,11 @@ export default function AdminPanel() {
                           <button
                             type="button"
                             style={{ padding: '4px 8px', fontSize: '0.8rem', backgroundColor: '#3b82f6', color: 'white', border: 'none', borderRadius: '4px', cursor: 'pointer' }}
-                            onClick={() => { setEditingNoteId(n._id); setEditingNoteTitle(n.title); setEditingNoteBranch(n.branch); }}
+                            onClick={() => {
+                              setEditingNoteId(n._id);
+                              setEditingNoteTitle(n.title);
+                              setEditingNoteBranch(Array.isArray(n.branch) ? (n.branch[0] || 'common') : (n.branch || 'common'));
+                            }}
                           >
                             Edit
                           </button>
