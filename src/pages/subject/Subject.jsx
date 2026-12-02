@@ -58,7 +58,7 @@ function buildPyqSessions(notesList) {
     if (!sessionMap.has(key)) {
       sessionMap.set(key, {
         key,
-        label: rawSession || "General Archive",
+        label: rawSession || "2025",
         isArchive: !rawSession,
         notes: [],
       });
