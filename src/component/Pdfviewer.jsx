@@ -18,6 +18,9 @@ const applyPdfFrameTheme = (iframeEl, mode) => {
     if (doc?.documentElement) {
       doc.documentElement.setAttribute('data-abes-theme', mode);
     }
+    if (doc?.body) {
+      doc.body.setAttribute('data-abes-theme', mode);
+    }
   } catch {
     // Ignore cross-origin frame access (e.g. Microsoft Office Online fallback)
   }

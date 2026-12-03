@@ -7832,7 +7832,7 @@ dialog :link{
   display: none !important;
 }
 
-/* Light Mode (explicit clean paper + sleek dark viewer bar matching app) */
+/* Light Mode (explicit clean paper) */
 html[data-abes-theme="light"] {
   --page-bg-color: #ffffff;
 }
@@ -7844,6 +7844,10 @@ html[data-abes-theme="light"] .pdfViewer .page {
 /* True Dark Mode (Obsidian chrome + soft dark charcoal PDF pages) */
 html[data-abes-theme="dark"] {
   color-scheme: dark;
+  --main-color: #f3f4f6;
+  --toolbar-icon-bg-color: #f9fafb;
+  --toolbar-icon-hover-bg-color: #ffffff;
+  --toggled-btn-color: #ffffff;
   --body-bg-color: #0b0d12;
   --progressBar-color: #c5ac86;
   --progressBar-bg-color: #1c202a;
@@ -7866,7 +7870,11 @@ html[data-abes-theme="dark"] {
 html[data-abes-theme="dark"] #outerContainer,
 html[data-abes-theme="dark"] #mainContainer,
 html[data-abes-theme="dark"] #viewerContainer {
-  background-color: #0b0d12;
+  background-color: #0b0d12 !important;
+}
+
+html[data-abes-theme="dark"] #toolbarContainer {
+  background-color: #13161f !important;
 }
 
 html[data-abes-theme="dark"] .pdfViewer .page {
@@ -7876,17 +7884,22 @@ html[data-abes-theme="dark"] .pdfViewer .page {
 }
 
 html[data-abes-theme="dark"] .pdfViewer .canvasWrapper {
-  filter: invert(0.915) hue-rotate(180deg) contrast(1.06) brightness(0.96);
+  position: relative;
+  filter: invert(0.915) hue-rotate(180deg) contrast(1.06) brightness(0.96) !important;
   transition: filter 0.22s ease;
 }
 
 html[data-abes-theme="dark"] .thumbnailImage {
-  filter: invert(0.915) hue-rotate(180deg) contrast(1.04);
+  filter: invert(0.915) hue-rotate(180deg) contrast(1.04) !important;
 }
 
 /* Warm Comfort Mode (Amber Night Eye-Care) */
 html[data-abes-theme="warm"] {
   color-scheme: dark;
+  --main-color: #f6efe4;
+  --toolbar-icon-bg-color: #fef3c7;
+  --toolbar-icon-hover-bg-color: #ffffff;
+  --toggled-btn-color: #ffffff;
   --body-bg-color: #100d0a;
   --progressBar-color: #e2b872;
   --progressBar-bg-color: #211b15;
@@ -7909,7 +7922,11 @@ html[data-abes-theme="warm"] {
 html[data-abes-theme="warm"] #outerContainer,
 html[data-abes-theme="warm"] #mainContainer,
 html[data-abes-theme="warm"] #viewerContainer {
-  background-color: #100d0a;
+  background-color: #100d0a !important;
+}
+
+html[data-abes-theme="warm"] #toolbarContainer {
+  background-color: #181410 !important;
 }
 
 html[data-abes-theme="warm"] .pdfViewer .page {
@@ -7919,10 +7936,11 @@ html[data-abes-theme="warm"] .pdfViewer .page {
 }
 
 html[data-abes-theme="warm"] .pdfViewer .canvasWrapper {
-  filter: invert(0.895) hue-rotate(180deg) sepia(0.28) contrast(1.03) brightness(0.95);
+  position: relative;
+  filter: invert(0.895) hue-rotate(180deg) sepia(0.28) contrast(1.03) brightness(0.95) !important;
   transition: filter 0.22s ease;
 }
 
 html[data-abes-theme="warm"] .thumbnailImage {
-  filter: invert(0.895) hue-rotate(180deg) sepia(0.26);
+  filter: invert(0.895) hue-rotate(180deg) sepia(0.26) !important;
 }

@@ -365,11 +365,12 @@ export default function PdfPreview() {
 
   return (
     <div className="pdf-preview-root">
-      {/* Optional Top Navigation Drawer */}
+      {/* Optional Top Navigation Drawer (unmounted when hidden so fixed GlassNavbar never blocks toolbar clicks) */}
       <div 
         className={`pdf-nav-drawer ${isNavbarVisible ? 'is-visible' : ''}`}
+        aria-hidden={!isNavbarVisible}
       >
-        <Navbar />
+        {isNavbarVisible && <Navbar />}
       </div>
 
       {/* Apple-grade Liquid Glass Floating Toolbar */}
@@ -587,29 +588,42 @@ export default function PdfPreview() {
         }
 
         .pdf-nav-drawer {
-          transition: max-height 0.35s var(--ease-apple), opacity 0.25s ease;
+          transition: max-height 0.3s var(--ease-apple), opacity 0.22s ease;
           max-height: 0;
           opacity: 0;
           flex-shrink: 0;
           width: 100%;
           overflow: hidden;
+          pointer-events: none;
+          visibility: hidden;
+          position: relative;
           z-index: 1002;
         }
 
         .pdf-nav-drawer.is-visible {
-          max-height: 120px;
+          max-height: 92px;
+          height: 80px;
           opacity: 1;
+          pointer-events: auto;
+          visibility: visible;
+          overflow: visible;
+        }
+
+        .pdf-nav-drawer.is-visible .glass-nav-wrapper {
+          position: relative;
+          top: 14px;
         }
 
         /* ─── LIQUID GLASS TOOLBAR ─── */
         .pdf-glass-toolbar {
+          position: relative;
           display: flex;
           align-items: center;
           justify-content: space-between;
           padding: 8px 16px;
           height: 54px;
           flex-shrink: 0;
-          z-index: 100;
+          z-index: 500;
           border-bottom: 1px solid rgba(255, 255, 255, 0.08);
           gap: 12px;
         }
