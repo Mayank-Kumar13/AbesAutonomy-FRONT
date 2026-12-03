@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useAuth } from "../auth/AuthContext";
 import { getSupabaseFallbackUrl } from "../utils/storageFallback";
 import { Database, RefreshCw, Wrench, ArrowLeft } from "lucide-react";
@@ -6,13 +6,32 @@ import { Database, RefreshCw, Wrench, ArrowLeft } from "lucide-react";
 import OfficePreview from "./OfficePreview";
 import { loadDocument } from "../utils/documentLoader";
 
-export default function Pdfviewer({ file, backendUrl, isImageFlag, isDarkMode }) {
+const THEME_FILTERS = {
+  light: 'none',
+  dark: 'invert(0.915) hue-rotate(180deg) contrast(1.06) brightness(0.96)',
+  warm: 'invert(0.895) hue-rotate(180deg) sepia(0.28) contrast(1.03) brightness(0.95)',
+};
+
+const applyPdfFrameTheme = (iframeEl, mode) => {
+  try {
+    const doc = iframeEl?.contentDocument;
+    if (doc?.documentElement) {
+      doc.documentElement.setAttribute('data-abes-theme', mode);
+    }
+  } catch {
+    // Ignore cross-origin frame access (e.g. Microsoft Office Online fallback)
+  }
+};
+
+export default function Pdfviewer({ file, backendUrl, isImageFlag, isDarkMode, readingTheme }) {
   const { user, token } = useAuth();
   const [document, setDocument] = useState(null);
   const [loadError, setLoadError] = useState('');
   const [retry, setRetry] = useState(0);
+  const iframeRef = useRef(null);
   const cleanFileUrl = (file || '').split(/[?#]/)[0];
   const isOffice = /^https?:\/\//i.test(file || '') && /\.(doc|ppt|xlsx?)$/i.test(cleanFileUrl);
+  const activeTheme = readingTheme || (isDarkMode ? 'dark' : 'light');
 
   useEffect(() => {
     setDocument(null);
@@ -49,17 +68,28 @@ export default function Pdfviewer({ file, backendUrl, isImageFlag, isDarkMode })
     ? 'https://view.officeapps.live.com/op/embed.aspx?src=' + encodeURIComponent(file)
     : '/pdfjs-6.1.200-dist/web/viewer.html?file=' + encodeURIComponent(activeFile || '');
 
+  useEffect(() => {
+    if (!isOffice && iframeRef.current) {
+      applyPdfFrameTheme(iframeRef.current, activeTheme);
+    }
+  }, [activeTheme, activeFile, isOffice]);
+
   if (!activeFile && !document?.format && !fallbackUnavailable) {
-    return <p role="status" style={{ textAlign: "center", padding: "20px" }}>Loading Document...</p>;
+    return (
+      <div style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#9ca3af' }}>
+        <p role="status" style={{ textAlign: "center", padding: "20px", margin: 0 }}>Loading Document...</p>
+      </div>
+    );
   }
 
   const viewerName = user ? (user.name || user.email) : 'Guest User';
   const isAdmin = user?.role === 'admin' || user?.role === 'coordinator';
-  const filterStyle = isDarkMode ? 'invert(1) hue-rotate(180deg) brightness(0.9) contrast(1.1)' : 'none';
+  const mediaFilter = THEME_FILTERS[activeTheme] || 'none';
+  const darkActive = activeTheme !== 'light';
 
 
   return (
-    <div style={{ position: 'relative', width: '100%', minHeight: document?.format === 'pptx' ? 0 : '100vh', overflow: 'hidden' }}>
+    <div style={{ position: 'relative', width: '100%', height: '100%', minHeight: 0, overflow: 'hidden' }}>
       {/* Fallback storage indicator badge - Admin only */}
       {isUsingFallback && !fallbackUnavailable && isAdmin && (
         <div style={{
@@ -265,25 +295,46 @@ export default function Pdfviewer({ file, backendUrl, isImageFlag, isDarkMode })
           </div>
         </div>
       ) : document?.format ? (
-        <OfficePreview blob={document.blob} format={document.format} dark={isDarkMode} />
+        <OfficePreview blob={document.blob} format={document.format} dark={darkActive} theme={activeTheme} />
       ) : isImage ? (
-        <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: '100vh', background: isDarkMode ? '#111' : '#0f172a' }}>
+        <div style={{
+          display: 'flex',
+          justifyContent: 'center',
+          alignItems: 'center',
+          width: '100%',
+          height: '100%',
+          overflow: 'auto',
+          padding: '16px',
+          background: activeTheme === 'warm' ? '#100d0a' : activeTheme === 'dark' ? '#0b0d12' : '#0f172a',
+          transition: 'background 0.25s ease',
+        }}>
           <img
             src={activeFile}
             alt="Document View"
             onError={triggerFallback}
-            style={{ maxWidth: '100%', maxHeight: '100vh', objectFit: 'contain', filter: filterStyle, transition: 'filter 0.3s ease' }}
+            style={{
+              maxWidth: '100%',
+              maxHeight: '100%',
+              objectFit: 'contain',
+              filter: mediaFilter,
+              transition: 'filter 0.25s ease',
+              borderRadius: '6px',
+            }}
           />
         </div>
       ) : (
         <iframe
+          ref={iframeRef}
           src={viewerUrl}
           onLoad={async (event) => {
             if (isOffice) return;
+            const frame = event.currentTarget;
+            applyPdfFrameTheme(frame, activeTheme);
             try {
-              const app = event.currentTarget.contentWindow.PDFViewerApplication;
+              const app = frame.contentWindow.PDFViewerApplication;
               if (!app) throw new Error('PDF viewer could not start. Please update your browser and try again.');
               await app.initializedPromise;
+              applyPdfFrameTheme(frame, activeTheme);
               app.eventBus.on('documenterror', () => setLoadError('This PDF could not be displayed. Please try again.'));
             } catch (error) {
               setLoadError(error.message);
@@ -293,10 +344,12 @@ export default function Pdfviewer({ file, backendUrl, isImageFlag, isDarkMode })
           height="100%"
           style={{
             border: "none",
-            minHeight: "100vh",
-            filter: filterStyle,
-            transition: 'filter 0.3s ease',
-            backgroundColor: isDarkMode ? 'black' : 'white'
+            width: "100%",
+            height: "100%",
+            display: "block",
+            filter: isOffice ? mediaFilter : 'none',
+            transition: 'background-color 0.25s ease',
+            backgroundColor: activeTheme === 'warm' ? '#100d0a' : activeTheme === 'dark' ? '#0b0d12' : '#181a20'
           }}
           title="PDF Viewer"
         />

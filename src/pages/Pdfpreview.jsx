@@ -13,6 +13,7 @@ import {
   ChevronDown, 
   Sun, 
   Moon, 
+  Eye,
   Download, 
   Lock, 
   BookOpen, 
@@ -292,7 +293,24 @@ export default function PdfPreview() {
   const viewerFileUrl = pdfUrl || backendDocumentUrl;
 
   const [isDownloading, setIsDownloading] = useState(false);
-  const [isDarkMode, setIsDarkMode] = useState(false);
+  const [readingTheme, setReadingTheme] = useState(() => {
+    try {
+      const saved = localStorage.getItem('abes_pdf_reading_theme');
+      if (saved === 'light' || saved === 'dark' || saved === 'warm') return saved;
+    } catch {
+      // ignore storage access issues
+    }
+    return 'light';
+  });
+
+  const handleThemeChange = (mode) => {
+    setReadingTheme(mode);
+    try {
+      localStorage.setItem('abes_pdf_reading_theme', mode);
+    } catch {
+      // ignore storage access issues
+    }
+  };
 
   const handleDownload = async () => {
     if (!noteId && !pdfUrl && !viewerFileUrl) {
@@ -384,15 +402,34 @@ export default function PdfPreview() {
             <span className="control-btn-text">{isNavbarVisible ? "Hide Nav" : "Nav"}</span>
           </button>
 
-          {/* Dark Mode Inversion Toggle */}
-          <button
-            onClick={() => setIsDarkMode(!isDarkMode)}
-            className={`pdf-control-btn ${isDarkMode ? 'is-active' : ''}`}
-            title={isDarkMode ? "Switch to Light Mode" : "Switch to Dark Mode"}
+          {/* Liquid Glass 3-Mode Reading Theme Switcher */}
+          <div
+            className="pdf-theme-switcher"
+            role="radiogroup"
+            aria-label="Document reading theme"
           >
-            {isDarkMode ? <Sun size={15} /> : <Moon size={15} />}
-            <span className="control-btn-text">{isDarkMode ? "Light" : "Dark"}</span>
-          </button>
+            {[
+              { id: 'light', label: 'Light', Icon: Sun, btnTitle: 'Light Paper Mode' },
+              { id: 'dark', label: 'Dark', Icon: Moon, btnTitle: 'Obsidian Dark Mode' },
+              { id: 'warm', label: 'Warm', Icon: Eye, btnTitle: 'Warm Eye-Care Night Mode' },
+            ].map(({ id, label, Icon, btnTitle }) => {
+              const active = readingTheme === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  role="radio"
+                  aria-checked={active}
+                  onClick={() => handleThemeChange(id)}
+                  className={`pdf-theme-seg is-${id} ${active ? 'is-selected' : ''}`}
+                  title={btnTitle}
+                >
+                  <Icon size={13} strokeWidth={active ? 2.4 : 2} />
+                  <span className="pdf-theme-label">{label}</span>
+                </button>
+              );
+            })}
+          </div>
 
           {/* Download Button */}
           <button
@@ -487,7 +524,8 @@ export default function PdfPreview() {
             file={viewerFileUrl} 
             backendUrl={backendDocumentUrl}
             isImageFlag={isImage} 
-            isDarkMode={isDarkMode} 
+            isDarkMode={readingTheme !== 'light'}
+            readingTheme={readingTheme}
           />
         )}
       </main>
@@ -665,6 +703,76 @@ export default function PdfPreview() {
           background: rgba(255, 255, 255, 0.08);
           border-color: rgba(255, 255, 255, 0.16);
           color: #FFFFFF;
+        }
+
+        /* ─── LIQUID GLASS READING THEME SWITCHER ─── */
+        .pdf-theme-switcher {
+          display: inline-flex;
+          align-items: center;
+          gap: 2px;
+          padding: 3px;
+          border-radius: var(--radius-pill, 9999px);
+          background: rgba(255, 255, 255, 0.06);
+          border: 1px solid rgba(255, 255, 255, 0.14);
+          box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 4px 14px rgba(0, 0, 0, 0.25);
+          backdrop-filter: blur(16px);
+          -webkit-backdrop-filter: blur(16px);
+        }
+
+        .pdf-theme-seg {
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          gap: 5px;
+          padding: 5px 10px;
+          border-radius: var(--radius-pill, 9999px);
+          border: 1px solid transparent;
+          background: transparent;
+          color: #9ca3af;
+          font-family: var(--font-family-sans);
+          font-size: 12px;
+          font-weight: 550;
+          line-height: 1;
+          cursor: pointer;
+          white-space: nowrap;
+          transition: all 0.2s var(--ease-apple, cubic-bezier(0.16, 1, 0.3, 1));
+        }
+
+        .pdf-theme-seg:hover:not(.is-selected) {
+          color: #f3f4f6;
+          background: rgba(255, 255, 255, 0.08);
+        }
+
+        .pdf-theme-seg.is-light.is-selected {
+          background: linear-gradient(180deg, #ffffff 0%, #e5e7eb 100%);
+          color: #0b0d12;
+          font-weight: 700;
+          box-shadow: 0 2px 10px rgba(255, 255, 255, 0.22);
+        }
+
+        .pdf-theme-seg.is-dark.is-selected {
+          background: linear-gradient(135deg, rgba(99, 102, 241, 0.36) 0%, rgba(197, 172, 134, 0.28) 100%);
+          border-color: rgba(197, 172, 134, 0.65);
+          color: #ffffff;
+          font-weight: 700;
+          box-shadow: 0 2px 12px rgba(99, 102, 241, 0.26), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+        }
+
+        .pdf-theme-seg.is-dark.is-selected svg {
+          color: #fde68a;
+          filter: drop-shadow(0 0 6px rgba(253, 230, 138, 0.65));
+        }
+
+        .pdf-theme-seg.is-warm.is-selected {
+          background: linear-gradient(135deg, rgba(245, 158, 11, 0.32) 0%, rgba(197, 172, 134, 0.24) 100%);
+          border-color: rgba(245, 158, 11, 0.58);
+          color: #fef3c7;
+          font-weight: 700;
+          box-shadow: 0 2px 12px rgba(245, 158, 11, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.2);
+        }
+
+        .pdf-theme-seg.is-warm.is-selected svg {
+          color: #fbbf24;
         }
 
         .pdf-download-pill {
@@ -953,9 +1061,19 @@ export default function PdfPreview() {
           .pdf-toolbar-actions {
             width: 100%;
             justify-content: space-between;
+            flex-wrap: wrap;
+            gap: 6px;
           }
 
           .control-btn-text {
+            display: none;
+          }
+
+          .pdf-theme-seg {
+            padding: 5px 8px;
+          }
+
+          .pdf-theme-seg:not(.is-selected) .pdf-theme-label {
             display: none;
           }
 

@@ -7825,5 +7825,104 @@ dialog :link{
     display:none;
   }
 }
-# d o w n l o a d B u t t o n ,   # s e c o n d a r y D o w n l o a d   {   d i s p l a y :   n o n e   ! i m p o r t a n t ;   }  
- 
+
+/* === ABES AUTONOMY READING THEMES === */
+#downloadButton,
+#secondaryDownload {
+  display: none !important;
+}
+
+/* Light Mode (explicit clean paper + sleek dark viewer bar matching app) */
+html[data-abes-theme="light"] {
+  --page-bg-color: #ffffff;
+}
+
+html[data-abes-theme="light"] .pdfViewer .page {
+  background-color: #ffffff !important;
+}
+
+/* True Dark Mode (Obsidian chrome + soft dark charcoal PDF pages) */
+html[data-abes-theme="dark"] {
+  color-scheme: dark;
+  --body-bg-color: #0b0d12;
+  --progressBar-color: #c5ac86;
+  --progressBar-bg-color: #1c202a;
+  --scrollbar-color: #464c5c;
+  --scrollbar-bg-color: #0b0d12;
+  --toolbar-bg-color: #13161f;
+  --toolbar-border-color: rgba(255, 255, 255, 0.08);
+  --sidebar-toolbar-bg-color: #10131b;
+  --sidebar-narrow-bg-color: rgba(16, 19, 27, 0.94);
+  --dropdown-btn-bg-color: #1f2431;
+  --field-color: #f3f4f6;
+  --field-bg-color: #1b202b;
+  --field-border-color: rgba(255, 255, 255, 0.16);
+  --doorhanger-bg-color: #171b25;
+  --doorhanger-border-color: rgba(255, 255, 255, 0.12);
+  --page-bg-color: #15171e;
+  --page-border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+html[data-abes-theme="dark"] #outerContainer,
+html[data-abes-theme="dark"] #mainContainer,
+html[data-abes-theme="dark"] #viewerContainer {
+  background-color: #0b0d12;
+}
+
+html[data-abes-theme="dark"] .pdfViewer .page {
+  background-color: #15171e !important;
+  border-color: rgba(255, 255, 255, 0.08) !important;
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(255, 255, 255, 0.07) !important;
+}
+
+html[data-abes-theme="dark"] .pdfViewer .canvasWrapper {
+  filter: invert(0.915) hue-rotate(180deg) contrast(1.06) brightness(0.96);
+  transition: filter 0.22s ease;
+}
+
+html[data-abes-theme="dark"] .thumbnailImage {
+  filter: invert(0.915) hue-rotate(180deg) contrast(1.04);
+}
+
+/* Warm Comfort Mode (Amber Night Eye-Care) */
+html[data-abes-theme="warm"] {
+  color-scheme: dark;
+  --body-bg-color: #100d0a;
+  --progressBar-color: #e2b872;
+  --progressBar-bg-color: #211b15;
+  --scrollbar-color: #544738;
+  --scrollbar-bg-color: #100d0a;
+  --toolbar-bg-color: #181410;
+  --toolbar-border-color: rgba(197, 172, 134, 0.15);
+  --sidebar-toolbar-bg-color: #15110d;
+  --sidebar-narrow-bg-color: rgba(21, 17, 13, 0.94);
+  --dropdown-btn-bg-color: #241e18;
+  --field-color: #f6efe4;
+  --field-bg-color: #211b15;
+  --field-border-color: rgba(197, 172, 134, 0.24);
+  --doorhanger-bg-color: #1c1712;
+  --doorhanger-border-color: rgba(197, 172, 134, 0.18);
+  --page-bg-color: #1b1611;
+  --page-border: 1px solid rgba(197, 172, 134, 0.14);
+}
+
+html[data-abes-theme="warm"] #outerContainer,
+html[data-abes-theme="warm"] #mainContainer,
+html[data-abes-theme="warm"] #viewerContainer {
+  background-color: #100d0a;
+}
+
+html[data-abes-theme="warm"] .pdfViewer .page {
+  background-color: #1b1611 !important;
+  border-color: rgba(197, 172, 134, 0.14) !important;
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(197, 172, 134, 0.12) !important;
+}
+
+html[data-abes-theme="warm"] .pdfViewer .canvasWrapper {
+  filter: invert(0.895) hue-rotate(180deg) sepia(0.28) contrast(1.03) brightness(0.95);
+  transition: filter 0.22s ease;
+}
+
+html[data-abes-theme="warm"] .thumbnailImage {
+  filter: invert(0.895) hue-rotate(180deg) sepia(0.26);
+}
