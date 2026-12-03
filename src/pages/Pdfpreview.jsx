@@ -492,8 +492,8 @@ export default function PdfPreview() {
         )}
       </main>
 
-      {/* AI Assistant Sidebar (Premium Supported) */}
-      {noteId && !isImage && !accessDenied && (
+      {/* AI Assistant Sidebar (Supports PDFs, Docs, Slides & Images via OCR) */}
+      {noteId && !accessDenied && (
         <PdfChatPanel noteId={noteId} title={title} />
       )}
 

@@ -5,7 +5,7 @@ import PremiumUpgradeModal from "./premium/PremiumUpgradeModal";
 
 const GOLD = "#d9a441";
 const SUGGESTIONS = [
-  "Summarize this PDF",
+  "Summarize this document",
   "What are the most important topics?",
   "Explain the main concept in simple words",
   "Give me 5 exam questions from this",
@@ -185,19 +185,19 @@ export default function PdfChatPanel({ noteId, title }) {
   return (
     <>
       {!open && (
-        <button className="pdfchat-launcher" onClick={() => setOpen(true)} aria-label="Ask AI about this PDF">
+        <button className="pdfchat-launcher" onClick={() => setOpen(true)} aria-label="Ask AI about this document">
           <Sparkles size={18} />
           <span>Ask AI</span>
         </button>
       )}
 
       {open && (
-        <div className="pdfchat-panel" role="dialog" aria-label="AI assistant for this PDF">
+        <div className="pdfchat-panel" role="dialog" aria-label="AI assistant for this document">
           <div className="pdfchat-header">
             <div className="pdfchat-title">
               <Sparkles size={16} color={GOLD} />
               <div style={{ minWidth: 0 }}>
-                <div className="pdfchat-title-main">Ask this PDF</div>
+                <div className="pdfchat-title-main">Ask AI</div>
                 <div className="pdfchat-title-sub" title={title}>
                   {title || "Current document"}
                 </div>
@@ -216,7 +216,7 @@ export default function PdfChatPanel({ noteId, title }) {
           </div>
 
           <div className="pdfchat-body">
-            {status === "loading" && <div className="pdfchat-note">📖 Reading the document…</div>}
+            {status === "loading" && <div className="pdfchat-note">📖 Reading document &amp; running OCR if needed…</div>}
 
             {status === "premium" && (
               <div className="pdfchat-center">
@@ -254,7 +254,7 @@ export default function PdfChatPanel({ noteId, title }) {
             {status === "ready" && messages.length === 0 && (
               <div className="pdfchat-empty">
                 <p className="pdfchat-hint">
-                  I answer using only this PDF. Ask me about anything in it.
+                  I answer using only this document (including OCR on scans, slides &amp; images). Ask me anything in it.
                 </p>
                 <div className="pdfchat-chips">
                   {SUGGESTIONS.map((s) => (
@@ -306,7 +306,7 @@ export default function PdfChatPanel({ noteId, title }) {
                   value={input}
                   onChange={(e) => setInput(e.target.value)}
                   onKeyDown={onKeyDown}
-                  placeholder="Ask a question about this PDF…"
+                  placeholder="Ask a question about this document…"
                   rows={1}
                   maxLength={1000}
                   disabled={sending}
@@ -321,7 +321,7 @@ export default function PdfChatPanel({ noteId, title }) {
                 </button>
               </div>
               <div className="pdfchat-disclaimer">
-                AI can make mistakes — check important points in the PDF.
+                AI can make mistakes — check important points in the document.
                 {remaining !== null && ` ${remaining} question${remaining === 1 ? "" : "s"} left today.`}
               </div>
             </div>
@@ -331,7 +331,7 @@ export default function PdfChatPanel({ noteId, title }) {
 
       <PremiumUpgradeModal
         isOpen={showUpgrade}
-        message="Upgrade to Premium to chat with your PDFs using AI."
+        message="Upgrade to Premium to chat with your documents using AI."
         onClose={() => setShowUpgrade(false)}
         onSuccess={() => {
           setShowUpgrade(false);
